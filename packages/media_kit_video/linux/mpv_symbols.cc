@@ -78,6 +78,13 @@ static const MpvSymbols* mpv_symbols_load() {
                            &symbols.render_context_render) && found;
   found = mpv_symbols_find(library, "mpv_render_context_free",
                            &symbols.render_context_free) && found;
+  // Immuch360 (patch 19): in libmpv.so.1 (mpv 0.34) as in libmpv.so.2
+  found = mpv_symbols_find(library, "mpv_render_context_update",
+                           &symbols.render_context_update) && found;
+  found = mpv_symbols_find(library, "mpv_render_context_get_info",
+                           &symbols.render_context_get_info) && found;
+  found = mpv_symbols_find(library, "mpv_get_time_us", &symbols.get_time_us) &&
+          found;
   return found ? &symbols : NULL;
 }
 

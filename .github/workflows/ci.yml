@@ -2,7 +2,8 @@ name: CI
 
 # The packages analysed and tested, the example app built for Windows and Linux on GitHub's hosted runners, the passes
 # of renderer C compiled by the ANGLE of the Windows build, the isolated EGL context of the Linux plugin checked on a
-# virtual screen, and the Spatial passes of macOS run on a Mac runner's Metal device. Flutter 3.47.2, the version of the Immuch360 app.
+# virtual screen, the 360 view of renderer C on Linux played, turned and checked on a virtual screen (patch 19), and
+# the Spatial passes of macOS run on a Mac runner's Metal device. Flutter 3.47.2, the version of the Immuch360 app.
 
 on:
   push:
@@ -107,7 +108,7 @@ jobs:
   linux:
     name: Linux build of the example
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,10 +118,14 @@ jobs:
       # and the virtual screen of the EGL test. The runner's mirror is sometimes very slow: apt_install.sh downloads in
       # three attempts of 150 s at most, the second and the third on another mirror, then installs
       - name: Linux build packages
-        timeout-minutes: 10
+        timeout-minutes: 12
+        env:
+          # ffmpeg and its libraries for the clips of the 360 view's check: more to download than the build needs
+          APT_ATTEMPT_SECONDS: '240'
         run: |
           sudo sh .github/scripts/apt_install.sh --no-install-recommends clang cmake ninja-build pkg-config \
-            libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev xvfb xauth libegl-dev libgles-dev
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev xvfb xauth libegl-dev libgles-dev \
+            libmpv2 x11-utils xdotool ffmpeg python3-numpy python3-pil
 
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -145,7 +150,8 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 640x480x24" "$RUNNER_TEMP/isolated_egl_test"
 
       # Renderer C's shared files (patch 16) compiled for Linux against Mesa's EGL and OpenGL ES 3 headers, every
-      # warning an error, with g++ and clang: the Linux plugin does not build them yet (its context is ES 2.0, patch 10)
+      # warning an error, with g++ and clang: the Linux plugin builds projection_renderer.cc through libepoxy since
+      # patch 19 (the Build step above), spatial_renderer.cc not yet
       - name: Renderer C compiles on Linux
         working-directory: packages/media_kit_video/common/renderer
         run: |
@@ -164,6 +170,43 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           EGL_PLATFORM: surfaceless
         run: flutter test test/spatial/spatial_shaders_windows_test.dart --reporter expanded
+
+      # Renderer C as the Linux plugin builds it (patch 19: PROJECTION_RENDERER_EPOXY), in an OpenGL ES 3.0 context
+      # without a surface on llvmpipe: the passes link, an equirectangular frame coded by direction is drawn into the
+      # FBO of a texture as TextureGL's, every eighth pixel shows the sphere's direction for views turned by known
+      # angles, the probe reads that FBO (linux/test/projection_renderer_test.cc)
+      - name: Renderer C's pass as the Linux plugin builds it
+        working-directory: packages/media_kit_video/linux
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          EGL_PLATFORM: surfaceless
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -DPROJECTION_RENDERER_EPOXY -I../common/renderer \
+            test/projection_renderer_test.cc ../common/renderer/projection_renderer.cc \
+            $(pkg-config --cflags --libs epoxy) -o "$RUNNER_TEMP/projection_renderer_test"
+          "$RUNNER_TEMP/projection_renderer_test"
+
+      # The 360 view in the Linux build (patch 19): the example plays a clip coded by direction and a CC0 panorama
+      # clip on a virtual screen with Mesa's software renderer, the view is turned by the arrow keys (15 degrees a
+      # press) and by a mouse drag, and the screenshots are checked: every pixel shows the direction a sphere seen
+      # from its centre shows there, and each turn warps the picture as the sphere's rotation does, not as a slide
+      - name: The 360 view on a virtual screen
+        run: |
+          bash .github/scripts/sphere_linux_run.sh example/build/linux/x64/release/bundle "$RUNNER_TEMP/sphere"
+          python3 .github/scripts/sphere_linux_check.py "$RUNNER_TEMP/sphere"
+
+      - name: Upload the screenshots of the 360 view
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: media_kit_360-linux-sphere-screenshots
+          path: |
+            ${{ runner.temp }}/sphere/*.png
+            ${{ runner.temp }}/sphere/*.log
+            ${{ runner.temp }}/sphere/shots.txt
+            ${{ runner.temp }}/sphere/report.json
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Upload the bundle
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

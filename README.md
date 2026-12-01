@@ -32,12 +32,14 @@ The view becomes a uniform of one pass of the plugin, and nothing of mpv changes
 3. Dart sends the view (yaw, pitch, field of view) at most once per Flutter frame, however fast the mouse moves. The
    filter is bilinear while the view moves and sharper (Catmull-Rom) once it has rested for 150 ms.
 4. A paused video is redrawn from the frame kept, without any call into mpv.
-5. The frame and the view are drawn into a back texture, then swapped under the lock Flutter's raster thread takes, so
-   that lock is held for the swap only: 0.01 ms at the 99th percentile.
+5. On Windows the frame and the view are drawn into a back texture, then swapped under the lock Flutter's raster
+   thread takes, so that lock is held for the swap only: 0.01 ms at the 99th percentile. On Linux the same pass runs
+   in the plugin's own OpenGL ES 3.0 context when Flutter asks for the texture, into the texture's framebuffer.
 
 It draws an equirectangular frame (mono, one eye of a stereo frame over under or side by side, the whole sphere or its
 front half for VR180), and it stitches raw dual fisheye videos as they play (Mei, equidistant and Kannala-Brandt lens
-models, GoPro EAC pairs), with the two streams of a raw file in one player or in two players drawn together.
+models, GoPro EAC pairs), with the two streams of a raw file in one player or, on Windows, in two players drawn
+together.
 
 A raw video can also play stabilised with its camera's own motion track (since 1.1.0). The app gives a table of one
 rotation per frame, keyed on the frame's presentation time, once. The pass turns each frame by its own rotation, so
@@ -190,17 +192,19 @@ the build machine needs its headers (`libmpv-dev`).
 | System | Flat video | 360°, VR180 and 3D view |
 | --- | --- | --- |
 | Windows x64 | yes, GPU rendering through ANGLE | yes, renderer C |
-| Linux x64 (X11 and Wayland) | yes, GPU rendering through EGL | not yet: `attach` answers not ok and the video plays flat |
+| Linux x64 (X11 and Wayland) | yes, GPU rendering through EGL | yes, renderer C, but not two players for one raw file; tried on Mesa's software renderer on a virtual X11 screen only, not yet on a graphics card or a Wayland desktop |
 | macOS | not yet in this repository | not yet |
 | Windows on Arm | not yet: the ANGLE build is x64 only | not yet |
 
-`PluginRenderer.supported` tells whether the view can be drawn on the running system.
+`PluginRenderer.supported` tells whether the view can be drawn on the running system, `PluginRenderer.pairingSupported`
+whether two players may draw one raw file. On Linux `attach` answers not ok when the plugin renders in software (no
+EGL display, no OpenGL ES 3.0), and the video plays flat.
 
 ## What is in this repository
 
 | Folder | What it is |
 | --- | --- |
-| `packages/media_kit_video` | the fork with renderer C (Windows native code, the Dart API under `lib/src/sphere`), and fixes for Windows and Linux; each change is described in its `IMMUCH360-NOTE.md` |
+| `packages/media_kit_video` | the fork with renderer C (the shared pass under `common/renderer`, the Windows and Linux native code, the Dart API under `lib/src/sphere`), and fixes for Windows and Linux; each change is described in its `IMMUCH360-NOTE.md` |
 | `packages/media_kit` | media_kit with the 2026 fixes of upstream's main branch and a Windows COM fix |
 | `packages/media_kit_libs_windows_video` | the Windows libraries: the pinned libmpv, ANGLE, downloads checked by SHA-256 and tried again |
 | `packages/media_kit_libs_linux` | switches the Linux plugin on, without upstream's mimalloc download |
@@ -208,7 +212,8 @@ the build machine needs its headers (`libmpv-dev`).
 
 The history of these files in the Immuch360 repository came along. The CI analyses and tests the packages, builds
 the example on Windows and Linux, compiles the passes of renderer C with the ANGLE of the Windows build and checks the
-EGL context of the Linux plugin on a virtual screen.
+EGL context of the Linux plugin on a virtual screen. On Linux it also plays two equirectangular clips in the example on
+a virtual screen, turns the view with the arrow keys and a mouse drag, and checks the screenshots against a sphere.
 
 ## Credits
 

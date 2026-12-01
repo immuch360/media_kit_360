@@ -71,41 +71,52 @@ const gchar* isolated_egl_windowing_system() {
 }
 
 EGLConfig isolated_egl_choose_config(EGLDisplay display) {
-  EGLint attributes[] = {
-      EGL_RED_SIZE,        8,
-      EGL_GREEN_SIZE,      8,
-      EGL_BLUE_SIZE,       8,
-      EGL_ALPHA_SIZE,      8,
-      EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-      EGL_NONE,
-  };
+  // Immuch360 (patch 19): a config that also renders OpenGL ES 3.0 when the
+  // display has one, for renderer C; else the ES 2.0 one, as before
+  const EGLint renderable[] = {EGL_OPENGL_ES3_BIT, EGL_OPENGL_ES2_BIT};
   EGLConfig config = NULL;
   EGLint count = 0;
-  if (!eglChooseConfig(display, attributes, &config, 1, &count) ||
-      count == 0) {
-    g_printerr("media_kit: VideoOutput: No EGL config. Error: 0x%x\n",
-               eglGetError());
-    return NULL;
+  for (EGLint type : renderable) {
+    EGLint attributes[] = {
+        EGL_RED_SIZE,        8,
+        EGL_GREEN_SIZE,      8,
+        EGL_BLUE_SIZE,       8,
+        EGL_ALPHA_SIZE,      8,
+        EGL_RENDERABLE_TYPE, type,
+        EGL_NONE,
+    };
+    if (eglChooseConfig(display, attributes, &config, 1, &count) &&
+        count > 0) {
+      return config;
+    }
   }
-  return config;
+  g_printerr("media_kit: VideoOutput: No EGL config. Error: 0x%x\n",
+             eglGetError());
+  return NULL;
 }
 
 EGLContext isolated_egl_create_context(EGLDisplay display, EGLConfig config) {
+  return isolated_egl_create_context_version(display, config, 2);
+}
+
+EGLContext isolated_egl_create_context_version(EGLDisplay display,
+                                               EGLConfig config,
+                                               EGLint version) {
   // The bound API decides the kind of context eglCreateContext makes; the one
   // the thread had is bound again after.
   EGLenum api = eglQueryAPI();
   eglBindAPI(EGL_OPENGL_ES_API);
   EGLint attributes[] = {
-      EGL_CONTEXT_CLIENT_VERSION, 2,
+      EGL_CONTEXT_CLIENT_VERSION, version,
       EGL_NONE,
   };
   EGLContext context =
       eglCreateContext(display, config, EGL_NO_CONTEXT, attributes);
   if (context == EGL_NO_CONTEXT) {
     g_printerr(
-        "media_kit: VideoOutput: Failed to create isolated EGL context. "
-        "Error: 0x%x\n",
-        eglGetError());
+        "media_kit: VideoOutput: Failed to create isolated OpenGL ES %d.0 "
+        "EGL context. Error: 0x%x\n",
+        version, eglGetError());
   }
   if (api != EGL_NONE) {
     eglBindAPI(api);

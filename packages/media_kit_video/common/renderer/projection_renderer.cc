@@ -392,7 +392,8 @@ bool ProjectionRenderer::DrawFrame(const ProjectionFrame& frame,
   if (program == 0) {
     return false;
   }
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  // The bound surface on Windows, the FBO of Flutter's texture on Linux
+  glBindFramebuffer(GL_FRAMEBUFFER, target_framebuffer_);
   glViewport(0, 0, width, height);
   glDisable(GL_BLEND);
   glDisable(GL_SCISSOR_TEST);
@@ -438,13 +439,14 @@ void ProjectionRenderer::ReadProbe(int32_t width,
       {width / 8, height / 2},
       {width - width / 8 - 1, height / 2},
   };
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, target_framebuffer_);
   for (int i = 0; i < 5; i++) {
     uint32_t pixel = 0;
     glReadPixels(points[i][0], points[i][1], 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
                  &pixel);
     out[i] = pixel;
   }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void ProjectionRenderer::Release() {

@@ -108,4 +108,24 @@ gint64 video_output_get_texture_id(VideoOutput* self);
 
 void video_output_notify_texture_update(VideoOutput* self);
 
+// Immuch360, renderer C on Linux (IMMUCH360-NOTE.md, patch 19)
+
+class LinuxProjection;
+
+mpv_handle* video_output_get_handle(VideoOutput* self);
+
+// Held whenever the output's isolated context is current on a thread
+GMutex* video_output_get_gl_mutex(VideoOutput* self);
+
+// Null until the first projection or stabilisation call
+LinuxProjection* video_output_get_projection(VideoOutput* self);
+
+// The calls of lib/src/projection_output.dart, on the platform thread: each
+// answers what Dart reads (a new reference) and marks the texture, so that
+// Flutter's raster thread draws the change
+FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments);
+gboolean video_output_set_view(VideoOutput* self, FlValue* arguments);
+FlValue* video_output_set_stabilization(VideoOutput* self, FlValue* arguments);
+FlValue* video_output_projection_stats(VideoOutput* self, gboolean probe);
+
 #endif  // VIDEO_OUTPUT_H_

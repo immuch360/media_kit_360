@@ -1,5 +1,18 @@
 # Changelog
 
+## Next (branch `sphere-linux`, not tagged)
+
+- **Renderer C on Linux (IMMUCH360-NOTE.md, patch 19).** The 360 view is drawn on Linux by the pass Windows draws
+  (`common/renderer/projection_renderer.cc`, built through libepoxy), in the plugin's isolated EGL context, which now
+  asks for OpenGL ES 3.0 first: equirectangular frames (mono, one eye of a stereo frame, VR180), the raw fisheye and
+  EAC stitches with both streams in one player, and the stabilisation of raw videos. Two players for one raw file stay
+  Windows only (`PluginRenderer.pairingSupported`), as do the Spatial passes and the headset view. The CI runs the
+  pass as the Linux plugin builds it on Mesa, and plays two clips in the example on a virtual screen, turns the view by
+  known angles with the keys and with a mouse drag, and checks the screenshots against a sphere. Tried on Mesa's
+  software renderer only: not yet on a graphics card, nor on a Wayland desktop.
+- **The example:** the arrow keys turn the view by 15 degrees, a video loops, and the view, the status and the video's
+  area are printed on the standard output.
+
 ## Next (branch `spatial-passes-53`, not tagged)
 
 - **The Spatial 2.5D passes of renderer C on Windows (IMMUCH360-NOTE.md, patch 17).** The passes of the phones'

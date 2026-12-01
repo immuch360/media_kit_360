@@ -9,6 +9,7 @@
 #include "include/media_kit_video/texture_gl.h"
 #include "include/media_kit_video/isolated_egl.h"
 #include "include/media_kit_video/mpv_symbols.h"
+#include "include/media_kit_video/projection_output.h"
 
 #include <epoxy/gl.h>
 #include <epoxy/egl.h>
@@ -182,6 +183,10 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
   VideoOutput* video_output = self->video_output;
   // Immuch360 (patch 10): names of disposed textures made in this context
   texture_gl_delete_pending_names();
+  // Immuch360 (patch 19): the isolated context is current on this thread only
+  // while no method call of renderer C has it on the platform thread
+  GMutex* gl_mutex = video_output_get_gl_mutex(video_output);
+  g_mutex_lock(gl_mutex);
   
   gint32 required_width = (guint32)video_output_get_width(video_output);
   gint32 required_height = (guint32)video_output_get_height(video_output);
@@ -287,6 +292,14 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     // Switch to mpv's isolated context for rendering
     eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, egl_context);
     
+    LinuxProjection* projection = video_output_get_projection(video_output);
+    if (projection != NULL && projection->enabled()) {
+      // Immuch360, renderer C (patch 19): mpv's new frame into the
+      // intermediate texture, then the view into this texture's FBO; only
+      // the view when mpv has no new frame
+      projection->Draw(render_context, video_output_get_handle(video_output),
+                       self->fbo, required_width, required_height);
+    } else {
     // Bind mpv's FBO
     glBindFramebuffer(GL_FRAMEBUFFER, self->fbo);
     
@@ -301,6 +314,7 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
         {MPV_RENDER_PARAM_INVALID, NULL},
     };
     mpv_symbols()->render_context_render(render_context, params);
+    }
     
     // Unbind FBO
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -329,5 +343,6 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     *height = 1;
   }
   
+  g_mutex_unlock(gl_mutex);
   return TRUE;
 }

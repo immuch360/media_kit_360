@@ -30,13 +30,20 @@ EGLDisplay isolated_egl_display_from_gdk();
 // "X11", "Wayland" or "another backend", for the log.
 const gchar* isolated_egl_windowing_system();
 
-// An RGBA 8 bit config of |display| that renders OpenGL ES 2.0, as Flutter
-// picks its own; NULL, said in the log, when there is none.
+// An RGBA 8 bit config of |display| that renders OpenGL ES 3.0 and 2.0, else
+// one that renders ES 2.0, as Flutter picks its own; NULL, said in the log,
+// when there is none.
 EGLConfig isolated_egl_choose_config(EGLDisplay display);
 
 // An OpenGL ES 2.0 context of |display| that shares nothing with another
 // context; EGL_NO_CONTEXT, said in the log, when it cannot be made.
 EGLContext isolated_egl_create_context(EGLDisplay display, EGLConfig config);
+
+// Immuch360 (patch 19): the same for OpenGL ES |version| (3 for renderer C,
+// which the video outputs ask first, then 2).
+EGLContext isolated_egl_create_context_version(EGLDisplay display,
+                                               EGLConfig config,
+                                               EGLint version);
 
 // Puts aside what the calling thread has current (GDK's GL context through GDK,
 // so that GDK knows it is no longer current, and the current EGL context), then

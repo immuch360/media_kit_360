@@ -28,6 +28,69 @@ struct _MediaKitVideoPlugin {
 
 G_DEFINE_TYPE(MediaKitVideoPlugin, media_kit_video_plugin, g_object_get_type())
 
+// Immuch360 (patch 19): the handle of renderer C's calls, an int (a string in
+// upstream's calls)
+static gint64 media_kit_video_plugin_handle_of(FlValue* arguments) {
+  if (arguments == NULL || fl_value_get_type(arguments) != FL_VALUE_TYPE_MAP) {
+    return 0;
+  }
+  FlValue* handle = fl_value_lookup_string(arguments, "handle");
+  if (handle == NULL) {
+    return 0;
+  }
+  if (fl_value_get_type(handle) == FL_VALUE_TYPE_INT) {
+    return fl_value_get_int(handle);
+  }
+  if (fl_value_get_type(handle) == FL_VALUE_TYPE_STRING) {
+    return g_ascii_strtoll(fl_value_get_string(handle), NULL, 10);
+  }
+  return 0;
+}
+
+static FlMethodResponse* media_kit_video_plugin_handle_projection(
+    MediaKitVideoPlugin* self,
+    const gchar* method,
+    FlMethodCall* method_call) {
+  FlValue* arguments = fl_method_call_get_args(method_call);
+  VideoOutput* output = video_output_manager_get(
+      self->video_output_manager, media_kit_video_plugin_handle_of(arguments));
+  const auto refusal = [](const gchar* reason) {
+    FlValue* result = fl_value_new_map();
+    fl_value_set_string_take(result, "ok", fl_value_new_bool(false));
+    fl_value_set_string_take(result, "reason", fl_value_new_string(reason));
+    return result;
+  };
+  g_autoptr(FlValue) result = NULL;
+  if (g_strcmp0(method, "VideoOutputManager.SetProjection") == 0) {
+    result = output != NULL ? video_output_set_projection(output, arguments)
+                            : refusal("no video output");
+  } else if (g_strcmp0(method, "VideoOutputManager.SetView") == 0) {
+    result = fl_value_new_bool(output != NULL &&
+                               video_output_set_view(output, arguments));
+  } else if (g_strcmp0(method, "VideoOutputManager.SetStabilization") == 0) {
+    result = output != NULL ? video_output_set_stabilization(output, arguments)
+                            : refusal("no video output");
+  } else if (g_strcmp0(method, "VideoOutputManager.SetPartner") == 0) {
+    // Two players for one raw file (patch 7) share their textures through
+    // ANGLE on Windows; the Linux outputs' contexts share nothing
+    result = refusal("two players for one raw file are drawn on Windows only");
+  } else if (g_strcmp0(method, "VideoOutputManager.ProjectionStats") == 0) {
+    FlValue* probe = arguments != NULL &&
+                             fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
+                         ? fl_value_lookup_string(arguments, "probe")
+                         : NULL;
+    const gboolean probe_value =
+        probe != NULL && fl_value_get_type(probe) == FL_VALUE_TYPE_BOOL &&
+        fl_value_get_bool(probe);
+    result = output != NULL
+                 ? video_output_projection_stats(output, probe_value)
+                 : fl_value_new_null();
+  } else {
+    return FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+}
+
 static void media_kit_video_plugin_handle_method_call(
     MediaKitVideoPlugin* self,
     FlMethodCall* method_call) {
@@ -134,6 +197,13 @@ static void media_kit_video_plugin_handle_method_call(
     FlValue* result = fl_value_new_null();
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
 
+  } else if (g_str_has_prefix(method, "VideoOutputManager.Set") ||
+             g_strcmp0(method, "VideoOutputManager.ProjectionStats") == 0) {
+    // Immuch360, renderer C on Linux (IMMUCH360-NOTE.md, patch 19): the calls
+    // of lib/src/projection_output.dart; those of the Spatial passes and of
+    // the headset view are not implemented here
+    response = media_kit_video_plugin_handle_projection(self, method,
+                                                        method_call);
   } else if (g_strcmp0(method, "Utils.EnterNativeFullscreen") == 0) {
     utils_enter_native_fullscreen(
         gtk_widget_get_toplevel(GTK_WIDGET(self->view)));

@@ -28,6 +28,11 @@ typedef struct _MpvSymbols {
       render_context_set_update_callback;
   decltype(&mpv_render_context_render) render_context_render;
   decltype(&mpv_render_context_free) render_context_free;
+  // Immuch360, renderer C (patch 19): whether mpv has a new frame, the time of
+  // the next one and mpv's clock (the stabilisation's frame times)
+  decltype(&mpv_render_context_update) render_context_update;
+  decltype(&mpv_render_context_get_info) render_context_get_info;
+  decltype(&mpv_get_time_us) get_time_us;
 } MpvSymbols;
 
 // The functions of libmpv the plugin calls, looked up once in the libmpv the

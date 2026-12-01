@@ -12,6 +12,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Size;
@@ -294,6 +295,22 @@ void main() {
     expect(arguments['aspect'], 16 / 9);
     expect(arguments['eye'], [0.0, 0.0, 0.5, 1.0]);
     expect([for (final kind in ProjectionKind.values) kind.code], [0, 1, 2, 4]);
+  });
+
+  test('renderer C on Windows and Linux, two players for one raw file on Windows only (patch 19)', () {
+    expect(PluginRenderer.supported, Platform.isWindows || Platform.isLinux);
+    expect(PluginRenderer.pairingSupported, Platform.isWindows);
+    if (Platform.isMacOS) {
+      expect(PluginRenderer.supported, isFalse);
+    }
+  });
+
+  test('Mesa and Linux driver names: llvmpipe and integrated GPUs at 2880, a Radeon RX or a GeForce at full', () {
+    expect(PluginTier.startFor('llvmpipe (LLVM 15.0.7, 256 bits)'), PluginTier.w2880);
+    expect(PluginTier.startFor('Mesa Intel(R) UHD Graphics 620 (KBL GT2)'), PluginTier.w2880);
+    expect(PluginTier.startFor('AMD Radeon Graphics (radeonsi, renoir, LLVM 15.0.7, DRM 3.49)'), PluginTier.w2880);
+    expect(PluginTier.startFor('AMD Radeon RX 6600 (radeonsi, navi23, LLVM 15.0.7, DRM 3.49)'), PluginTier.full);
+    expect(PluginTier.startFor('NVIDIA GeForce RTX 4060/PCIe/SSE2'), PluginTier.full);
   });
 
   test('a dedicated GPU starts at the full size, an integrated or unknown one at 2880', () {

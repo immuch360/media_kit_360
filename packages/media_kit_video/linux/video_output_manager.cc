@@ -73,3 +73,11 @@ void video_output_manager_dispose(VideoOutputManager* self, gint64 handle) {
     g_hash_table_remove(self->video_outputs, GINT_TO_POINTER(handle));
   }
 }
+
+VideoOutput* video_output_manager_get(VideoOutputManager* self, gint64 handle) {
+  if (!g_hash_table_contains(self->video_outputs, GINT_TO_POINTER(handle))) {
+    return NULL;
+  }
+  return VIDEO_OUTPUT(
+      g_hash_table_lookup(self->video_outputs, GINT_TO_POINTER(handle)));
+}

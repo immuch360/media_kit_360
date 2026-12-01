@@ -15,16 +15,26 @@
 // the context of the player's |ANGLESurfaceManager| current.
 //
 // Only EGL and OpenGL ES 3.0 here, no Windows header: the platforms share it
-// from common/renderer (IMMUCH360-NOTE.md, patch 16). Windows builds it; the
-// Linux CI compiles it against Mesa's headers, and the Linux plugin will draw
-// with it once its context asks for OpenGL ES 3.0.
+// from common/renderer (IMMUCH360-NOTE.md, patch 16). Windows builds it with
+// the headers of ANGLE; the Linux plugin builds it with
+// PROJECTION_RENDERER_EPOXY (patch 19), so that its OpenGL calls go through
+// libepoxy, as the rest of the Linux plugin's do, and the plugin links no
+// libGLESv2.
 
 #ifndef PROJECTION_RENDERER_H_
 #define PROJECTION_RENDERER_H_
 
+#ifdef PROJECTION_RENDERER_EPOXY
+#include <epoxy/egl.h>
+#include <epoxy/gl.h>
+#ifndef GL_APIENTRY
+#define GL_APIENTRY
+#endif
+#else
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#endif
 
 #include <cstdint>
 #include <map>
@@ -195,6 +205,14 @@ class ProjectionRenderer {
   // of the top, bottom, left and right edges (an eighth inside), as 0xAABBGGRR.
   void ReadProbe(int32_t width, int32_t height, uint32_t out[5]);
 
+  // Immuch360, Linux (patch 19): the framebuffer the view is drawn into and
+  // the probe reads, 0 (the bound surface, Windows' pbuffer) unless set. The
+  // Linux plugin's context has no surface: it draws into the FBO of the
+  // texture Flutter shows.
+  void set_target_framebuffer(GLuint framebuffer) {
+    target_framebuffer_ = framebuffer;
+  }
+
   // Deletes every OpenGL object; the context must be current.
   void Release();
 
@@ -240,6 +258,7 @@ class ProjectionRenderer {
   int32_t frame_width_ = 0;
   int32_t frame_height_ = 0;
   bool has_frame_ = false;
+  GLuint target_framebuffer_ = 0;
   std::string error_;
   std::string gl_renderer_;
 };

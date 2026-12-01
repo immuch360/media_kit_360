@@ -485,3 +485,41 @@ process, so the three never differ (measured with both cards of the owner's lapt
 
 Not done yet (plan 20-plan-desktop.md, 2.2): the D3D11 device on the adapter Flutter uses, only if spike 6 shows a
 mismatch on a hybrid GPU machine.
+
+19. Linux, renderer C (`common/renderer/projection_renderer.{h,cc}`, `linux/projection_output.cc`,
+   `linux/include/media_kit_video/projection_output.h`, `linux/video_output.cc`, `linux/texture_gl.cc`,
+   `linux/isolated_egl.cc`, `linux/mpv_symbols.cc`, `linux/video_output_manager.cc`, `linux/media_kit_video_plugin.cc`,
+   their headers, `linux/CMakeLists.txt`, `linux/test/projection_renderer_test.cc`, `lib/src/sphere/plugin_renderer.dart`,
+   `lib/src/projection_output.dart`, 1 December 2026; Immuch360 issue 26). The 360 view is drawn on Linux by the pass
+   Windows draws. The shared `projection_renderer.cc` is built into the Linux plugin with `PROJECTION_RENDERER_EPOXY`,
+   which takes EGL and OpenGL from libepoxy as the rest of the plugin does (the plugin links no libGLESv2), and gets a
+   target framebuffer (`set_target_framebuffer`, 0 on Windows, so Windows does not change): the Linux context has no
+   surface, the view goes into the FBO of the texture `TextureGL` hands to Flutter, and the probe reads that FBO. The
+   isolated context of each output (patch 10) now asks for OpenGL ES 3.0 first, with a config that renders ES 3.0 when
+   the display has one, and falls back to the ES 2.0 context of before; the log line of the H/W path says which. A video
+   output answers `VideoOutputManager.SetProjection`, `SetView`, `SetStabilization` and `ProjectionStats` with the
+   arguments and the answers of Windows (`LinuxProjection` in `projection_output.cc`). The method calls arrive on the
+   platform thread and the draws run in `TextureGL`'s populate on Flutter's raster thread: a call keeps what it asks
+   (the setup, the view, the switch and the table of the stabilisation, a probe) and marks the texture, and populate
+   draws. mpv draws into the renderer's intermediate texture only when `mpv_render_context_update` says it has a frame
+   (or when no frame is kept yet), so a new view or a paused video is drawn again from the frame kept without mpv, as
+   on Windows; with renderer C on, the texture's size is the output size Dart gives (`video_output_get_width` and
+   `get_height`). `SetProjection` compiles and links the pass of the kind at once, on the platform thread, so a driver
+   that refuses it refuses the projection with the shader's log. A lock of the output (`gl_mutex`) is held wherever the
+   isolated context is current (populate, `SetProjection`, the dispose), so it is never current on two threads at once.
+   The stabilisation of patch 14 reads the frame's time as Windows does, with three more functions of libmpv found at
+   run time (`mpv_render_context_update`, `mpv_render_context_get_info`, `mpv_get_time_us`, all in `libmpv.so.1` too).
+   What Linux does not do: two players for one raw file (patch 7; `SetPartner` and a projection with `partnerStream` or
+   `secondary` are refused, since the isolated contexts share nothing; `PluginRenderer.pairingSupported` is false
+   there, and a raw file of two streams is stacked in one player by lavfi-complex), the Spatial passes (patch 17) and
+   the headset view (patch 15), whose calls are not implemented; an output in S/W rendering refuses the projection
+   ("software rendering"). In Dart, `PluginRenderer.supported` is true on Windows and Linux. Checked in the Linux job of
+   the CI: `linux/test/projection_renderer_test.cc` builds the pass as the plugin does and draws, on Mesa's llvmpipe in
+   an ES 3.0 context without a surface, an equirectangular frame coded by direction into a texture's FBO (every eighth
+   pixel within 2 degrees of the sphere's direction for five views, a row of the view bent as a sphere bends it, the
+   probe reading the FBO, the default framebuffer bound again); then the example, built for Linux, plays two clips on
+   Xvfb with llvmpipe (one coded by direction, one made from the CC0 panorama "Lakeside" of Poly Haven), the view is
+   turned by the arrow keys (15 degrees a press) and by a mouse drag, and `.github/scripts/sphere_linux_check.py` checks
+   the screenshots: every pixel of the coded clip shows the direction of the view the app printed, and the panorama
+   after each turn is the previous screenshot warped by the sphere's rotation, far closer than the best uniform slide.
+   Not tried on a graphics card (Intel, AMD or NVIDIA drivers, VA-API frames), nor on a Wayland desktop.

@@ -9,6 +9,7 @@
 #include "include/media_kit_video/video_output.h"
 #include "include/media_kit_video/isolated_egl.h"
 #include "include/media_kit_video/mpv_symbols.h"
+#include "include/media_kit_video/projection_output.h"
 #include "include/media_kit_video/texture_gl.h"
 #include "include/media_kit_video/texture_sw.h"
 
@@ -36,6 +37,14 @@ struct _VideoOutput {
   gpointer texture_update_callback_context;
   FlTextureRegistrar* texture_registrar;
   gboolean destroyed;
+  // Immuch360, renderer C (patch 19): the OpenGL ES version of the isolated
+  // context, the projection (null until the first SetProjection), and the
+  // lock held whenever the isolated context is current on a thread for this
+  // output (TextureGL's populate on the raster thread, the method calls on the
+  // platform thread), so that it is never current on two threads at once
+  EGLint client_version;
+  LinuxProjection* projection;
+  GMutex gl_mutex;
 };
 
 G_DEFINE_TYPE(VideoOutput, video_output, G_TYPE_OBJECT)
@@ -57,16 +66,24 @@ static void video_output_dispose(GObject* object) {
     // Immuch360 (patch 10): mpv's render context is freed with the isolated
     // context current, whatever this thread had current (GDK's GL context on
     // the platform thread), which comes back after (isolated_egl.cc)
+    g_mutex_lock(&self->gl_mutex);
     if (self->render_context != NULL) {
       IsolatedEglSaved saved;
       EGLint error = EGL_SUCCESS;
-      if (self->egl_context == EGL_NO_CONTEXT ||
-          !isolated_egl_enter(self->egl_display, self->egl_context, &saved,
-                              &error)) {
+      const gboolean current =
+          self->egl_context != EGL_NO_CONTEXT &&
+          isolated_egl_enter(self->egl_display, self->egl_context, &saved,
+                             &error);
+      if (!current) {
         g_printerr(
             "media_kit: VideoOutput: mpv's render context freed without its "
             "EGL context. Error: 0x%x\n",
             error);
+      }
+      // Immuch360 (patch 19): renderer C's textures and programs too, which
+      // go with the context otherwise
+      if (self->projection != NULL && current) {
+        self->projection->Release();
       }
       mpv_symbols()->render_context_free(self->render_context);
       self->render_context = NULL;
@@ -74,6 +91,7 @@ static void video_output_dispose(GObject* object) {
         isolated_egl_leave(self->egl_display, &saved);
       }
     }
+    g_mutex_unlock(&self->gl_mutex);
     
     // Clean up EGL resources
     if (self->egl_context != EGL_NO_CONTEXT) {
@@ -95,7 +113,10 @@ static void video_output_dispose(GObject* object) {
     }
   }
   
+  delete self->projection;
+  self->projection = NULL;
   g_mutex_clear(&self->mutex);
+  g_mutex_clear(&self->gl_mutex);
   G_OBJECT_CLASS(video_output_parent_class)->dispose(object);
 }
 
@@ -120,6 +141,9 @@ static void video_output_init(VideoOutput* self) {
   self->texture_registrar = NULL;
   self->destroyed = FALSE;
   g_mutex_init(&self->mutex);
+  self->client_version = 0;
+  self->projection = NULL;
+  g_mutex_init(&self->gl_mutex);
 }
 
 // Immuch360 (media_kit #1404): since Flutter 3.38 the engine's EGL context is
@@ -213,8 +237,16 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
       if (config != NULL) {
         // Create an isolated EGL context (NOT shared with Flutter)
         // This prevents OpenGL state pollution and resource contention
-        self->egl_context =
-            isolated_egl_create_context(self->egl_display, config);
+        // Immuch360 (patch 19): OpenGL ES 3.0 first, which renderer C needs,
+        // as patch 1 asks on Windows; ES 2.0 when the driver has no 3.0
+        self->client_version = 3;
+        self->egl_context = isolated_egl_create_context_version(
+            self->egl_display, config, 3);
+        if (self->egl_context == EGL_NO_CONTEXT) {
+          self->client_version = 2;
+          self->egl_context =
+              isolated_egl_create_context(self->egl_display, config);
+        }
         software_reason = "no isolated EGL context";
         
         if (self->egl_context != EGL_NO_CONTEXT) {
@@ -280,9 +312,10 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
                 // OpenGL renderer (llvmpipe is Mesa's software renderer)
                 g_print(
                     "media_kit: VideoOutput: H/W rendering with isolated EGL "
-                    "context (%s, %s).\n",
+                    "context (%s, %s, OpenGL ES %d.0).\n",
                     isolated_egl_windowing_system(),
-                    renderer != NULL ? renderer : "unknown renderer");
+                    renderer != NULL ? renderer : "unknown renderer",
+                    self->client_version);
               } else {
                 g_printerr("media_kit: VideoOutput: Failed to create mpv_render_context.\n");
                 software_reason = "mpv refused the OpenGL render context";
@@ -435,6 +468,13 @@ guint8* video_output_get_pixel_buffer(VideoOutput* self) {
 }
 
 gint64 video_output_get_width(VideoOutput* self) {
+  // Immuch360 (patch 19): renderer C's output size while it draws the view
+  int32_t projection_width = 0, projection_height = 0;
+  if (self->texture_gl != NULL && self->projection != NULL &&
+      self->projection->OutputSize(&projection_width, &projection_height)) {
+    return projection_width;
+  }
+
   // Fixed width.
   if (self->width) {
     return self->width;
@@ -491,6 +531,13 @@ gint64 video_output_get_width(VideoOutput* self) {
 }
 
 gint64 video_output_get_height(VideoOutput* self) {
+  // Immuch360 (patch 19): renderer C's output size while it draws the view
+  int32_t projection_width = 0, projection_height = 0;
+  if (self->texture_gl != NULL && self->projection != NULL &&
+      self->projection->OutputSize(&projection_width, &projection_height)) {
+    return projection_height;
+  }
+
   // Fixed height.
   if (self->width) {
     return self->height;
@@ -567,4 +614,127 @@ void video_output_notify_texture_update(VideoOutput* self) {
   if (self->texture_update_callback != NULL) {
     self->texture_update_callback(id, width, height, context);
   }
+}
+
+// Immuch360, renderer C on Linux (IMMUCH360-NOTE.md, patch 19)
+
+mpv_handle* video_output_get_handle(VideoOutput* self) {
+  return self->handle;
+}
+
+GMutex* video_output_get_gl_mutex(VideoOutput* self) {
+  return &self->gl_mutex;
+}
+
+LinuxProjection* video_output_get_projection(VideoOutput* self) {
+  return self->projection;
+}
+
+static void video_output_request_draw(VideoOutput* self) {
+  if (self->texture_gl != NULL && !self->destroyed) {
+    fl_texture_registrar_mark_texture_frame_available(
+        self->texture_registrar, FL_TEXTURE(self->texture_gl));
+  }
+}
+
+static FlValue* video_output_refusal(const gchar* reason) {
+  FlValue* result = fl_value_new_map();
+  fl_value_set_string_take(result, "ok", fl_value_new_bool(false));
+  fl_value_set_string_take(result, "reason", fl_value_new_string(reason));
+  return result;
+}
+
+FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
+  std::optional<ProjectionSetup> setup = LinuxProjection::SetupOf(arguments);
+  if (self->texture_gl == NULL || self->render_context == NULL ||
+      self->egl_context == EGL_NO_CONTEXT) {
+    // mpv's software render API: no OpenGL context to draw the view in
+    if (!setup.has_value()) {
+      FlValue* result = fl_value_new_map();
+      fl_value_set_string_take(result, "ok", fl_value_new_bool(true));
+      return result;
+    }
+    return video_output_refusal("software rendering");
+  }
+  if (self->projection == NULL) {
+    if (!setup.has_value()) {
+      FlValue* result = fl_value_new_map();
+      fl_value_set_string_take(result, "ok", fl_value_new_bool(true));
+      return result;
+    }
+    self->projection = new LinuxProjection();
+  }
+  FlValue* result = NULL;
+  g_mutex_lock(&self->gl_mutex);
+  IsolatedEglSaved saved;
+  EGLint error = EGL_SUCCESS;
+  if (isolated_egl_enter(self->egl_display, self->egl_context, &saved,
+                         &error)) {
+    result =
+        self->projection->Configure(std::move(setup), self->client_version);
+  } else {
+    gchar* reason = g_strdup_printf(
+        "the isolated EGL context could not be made current (0x%x)", error);
+    result = video_output_refusal(reason);
+    g_free(reason);
+  }
+  isolated_egl_leave(self->egl_display, &saved);
+  g_mutex_unlock(&self->gl_mutex);
+  // The texture at its new size (the output's, or the video's again), drawn
+  // at once, a paused video too
+  video_output_request_draw(self);
+  return result;
+}
+
+gboolean video_output_set_view(VideoOutput* self, FlValue* arguments) {
+  if (self->projection == NULL) {
+    return self->texture_gl != NULL || self->texture_sw != NULL;
+  }
+  self->projection->SetView(LinuxProjection::ViewOf(arguments));
+  video_output_request_draw(self);
+  return TRUE;
+}
+
+FlValue* video_output_set_stabilization(VideoOutput* self, FlValue* arguments) {
+  FlValue* table_flag = fl_value_lookup_string(arguments, "table");
+  const bool replace = table_flag != NULL &&
+                       fl_value_get_type(table_flag) == FL_VALUE_TYPE_BOOL &&
+                       fl_value_get_bool(table_flag);
+  FlValue* enabled_value = fl_value_lookup_string(arguments, "enabled");
+  const bool enabled = enabled_value != NULL &&
+                       fl_value_get_type(enabled_value) == FL_VALUE_TYPE_BOOL &&
+                       fl_value_get_bool(enabled_value);
+  std::optional<std::shared_ptr<const stabilization::Table>> table;
+  if (replace) {
+    std::string reason;
+    auto made = LinuxProjection::TableOf(arguments, &reason);
+    if (made == nullptr && !reason.empty()) {
+      return video_output_refusal(reason.c_str());
+    }
+    table = made;
+  }
+  if (self->texture_gl == NULL) {
+    return video_output_refusal("software rendering");
+  }
+  if (self->projection == NULL) {
+    self->projection = new LinuxProjection();
+  }
+  self->projection->SetStabilization(enabled, table);
+  video_output_request_draw(self);
+  FlValue* result = fl_value_new_map();
+  fl_value_set_string_take(result, "ok", fl_value_new_bool(true));
+  return result;
+}
+
+FlValue* video_output_projection_stats(VideoOutput* self, gboolean probe) {
+  if (self->projection == NULL) {
+    FlValue* map = fl_value_new_map();
+    fl_value_set_string_take(map, "enabled", fl_value_new_bool(false));
+    return map;
+  }
+  FlValue* map = self->projection->Stats(probe);
+  if (probe) {
+    video_output_request_draw(self);
+  }
+  return map;
 }

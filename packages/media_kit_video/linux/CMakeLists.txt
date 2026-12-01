@@ -23,9 +23,18 @@ if(MEDIA_KIT_LIBS_AVAILABLE)
     "utils.cc"
     "mpv_symbols.cc"
     "isolated_egl.cc"
+    # Immuch360, renderer C on Linux (IMMUCH360-NOTE.md, patch 19): the pass
+    # Windows draws, from the shared folder, its OpenGL calls through libepoxy
+    "projection_output.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/renderer/projection_renderer.cc"
   )
 
   apply_standard_settings(${PLUGIN_NAME})
+
+  target_include_directories(
+    ${PLUGIN_NAME} PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/renderer"
+  )
 
   # Check for libmpv & epoxy headers & libraries.
   # Immuch360 (IMMUCH360-NOTE.md, patch 8): the headers of libmpv only. The
@@ -47,6 +56,7 @@ if(MEDIA_KIT_LIBS_AVAILABLE)
   target_compile_definitions(
     ${PLUGIN_NAME} PRIVATE
     FLUTTER_PLUGIN_IMPL
+    PROJECTION_RENDERER_EPOXY
   )
   
   target_compile_options(${PLUGIN_NAME} PRIVATE "${mpv_CFLAGS_OTHER}")

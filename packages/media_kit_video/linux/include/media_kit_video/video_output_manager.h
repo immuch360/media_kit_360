@@ -72,4 +72,10 @@ void video_output_manager_set_size(VideoOutputManager* self,
  */
 void video_output_manager_dispose(VideoOutputManager* self, gint64 handle);
 
+/**
+ * @brief Immuch360 (IMMUCH360-NOTE.md, patch 19): the |VideoOutput| of
+ * |handle|, owned by the manager, or NULL.
+ */
+VideoOutput* video_output_manager_get(VideoOutputManager* self, gint64 handle);
+
 #endif

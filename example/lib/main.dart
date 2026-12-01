@@ -1,9 +1,11 @@
 // The example of media_kit_360: opens a 360°, VR180 or 3D video (a file or a URL, also given as the first argument of
 // the command line), draws the view through renderer C (package:media_kit_video/sphere.dart) and lets the user drag
-// it, zoom it with the mouse wheel and change the projection. The renderer probe watches the first seconds of each
-// video and takes the tier down when the GPU does not keep up.
+// it, zoom it with the mouse wheel, turn it by 15 degree steps with the arrow keys and change the projection. The
+// renderer probe watches the first seconds of each video and takes the tier down when the GPU does not keep up.
 //
-// Renderer C exists on Windows. On Linux, or when the GPU refuses it, the example plays the frame flat and says why.
+// Renderer C exists on Windows and Linux. On macOS, or when the GPU refuses it, the example plays the frame flat and
+// says why. Each view, the status and the video's area on the screen (physical pixels from the window's top left
+// corner) are also printed on the standard output, which the Linux job of the CI reads to check the view it sees.
 //
 // Copyright (c) 2026 FreeKC. Use of this source code is governed by the MIT license of the LICENSE file.
 
@@ -13,6 +15,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:media_kit_video/sphere.dart';
@@ -75,6 +78,9 @@ class _SpherePlayerPageState extends State<SpherePlayerPage> {
   late final PluginRenderer _renderer = PluginRenderer.forController(_controller);
   late final TextEditingController _source = TextEditingController(text: widget.initialSource ?? '');
   final _subscriptions = <StreamSubscription<Object?>>[];
+  final _videoKey = GlobalKey();
+  final _focus = FocusNode(debugLabel: 'view');
+  Rect? _printedArea;
 
   RendererProbe? _probe;
   ExampleProjection _projection = ExampleProjection.mono360;
@@ -102,6 +108,7 @@ class _SpherePlayerPageState extends State<SpherePlayerPage> {
       unawaited(subscription.cancel());
     }
     _source.dispose();
+    _focus.dispose();
     unawaited(_renderer.dispose().whenComplete(_player.dispose));
     super.dispose();
   }
@@ -115,7 +122,7 @@ class _SpherePlayerPageState extends State<SpherePlayerPage> {
     var flat = true;
     String status;
     if (!PluginRenderer.supported) {
-      status = 'The 360° view is drawn on Windows only for now: the video plays flat.';
+      status = 'The 360° view is drawn on Windows and Linux only for now: the video plays flat.';
     } else {
       final attached = await _renderer.attach(
         projection: _projection.toPlugin(),
@@ -131,10 +138,13 @@ class _SpherePlayerPageState extends State<SpherePlayerPage> {
     if (!mounted) {
       return;
     }
+    _print('status: $status');
     setState(() {
       _flat = flat;
       _status = status;
     });
+    // A 360° video loops, as a viewer of a place would
+    await _player.setPlaylistMode(PlaylistMode.single);
     await _player.open(Media(source));
     if (!flat) {
       _startProbe();
@@ -214,6 +224,48 @@ class _SpherePlayerPageState extends State<SpherePlayerPage> {
       fov: view.fov.clamp(_minFov, _maxFov),
     );
     _renderer.setView(_view, moving: moving);
+    if (!moving) {
+      _print(
+        'view: yaw ${_view.yaw.toStringAsFixed(2)} pitch ${_view.pitch.toStringAsFixed(2)} '
+        'fov ${_view.fov.toStringAsFixed(2)}',
+      );
+    }
+  }
+
+  /// The arrow keys turn the view by 15 degrees, a known angle (the Linux job of the CI checks the picture with it)
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    const step = 15.0;
+    final (yaw, pitch) = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowLeft => (-step, 0.0),
+      LogicalKeyboardKey.arrowRight => (step, 0.0),
+      LogicalKeyboardKey.arrowUp => (0.0, step),
+      LogicalKeyboardKey.arrowDown => (0.0, -step),
+      _ => (0.0, 0.0),
+    };
+    if (yaw == 0 && pitch == 0) {
+      return KeyEventResult.ignored;
+    }
+    _setView(PluginView(yaw: _view.yaw + yaw, pitch: _view.pitch + pitch, fov: _view.fov), moving: false);
+    return KeyEventResult.handled;
+  }
+
+  void _print(String line) => stdout.writeln('media_kit_360 example: $line');
+
+  /// The video's area in physical pixels from the window's top left corner, printed when it changes
+  void _printArea(double devicePixelRatio) {
+    final box = _videoKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) {
+      return;
+    }
+    final topLeft = box.localToGlobal(Offset.zero) * devicePixelRatio;
+    final area = topLeft & (box.size * devicePixelRatio);
+    if (area != _printedArea) {
+      _printedArea = area;
+      _print('video area: ${area.left.round()} ${area.top.round()} ${area.width.round()} ${area.height.round()}');
+    }
   }
 
   // The picture follows the pointer: dragging to the right turns the view to the left
@@ -320,7 +372,9 @@ class _SpherePlayerPageState extends State<SpherePlayerPage> {
 
   Widget _video(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      _onLayout(constraints.biggest, MediaQuery.devicePixelRatioOf(context));
+      final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+      _onLayout(constraints.biggest, devicePixelRatio);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _printArea(devicePixelRatio));
       return Listener(
         onPointerSignal: _onWheel,
         child: GestureDetector(
@@ -330,11 +384,18 @@ class _SpherePlayerPageState extends State<SpherePlayerPage> {
             _dragging = false;
             _setView(_view, moving: false);
           },
-          child: Video(
-            controller: _controller,
-            controls: NoVideoControls,
-            // Renderer C gives a texture of the view's own shape; a flat frame is letterboxed
-            fit: _flat ? BoxFit.contain : BoxFit.fill,
+          onTapDown: (_) => _focus.requestFocus(),
+          child: Focus(
+            focusNode: _focus,
+            autofocus: true,
+            onKeyEvent: _onKey,
+            child: Video(
+              key: _videoKey,
+              controller: _controller,
+              controls: NoVideoControls,
+              // Renderer C gives a texture of the view's own shape; a flat frame is letterboxed
+              fit: _flat ? BoxFit.contain : BoxFit.fill,
+            ),
           ),
         ),
       );

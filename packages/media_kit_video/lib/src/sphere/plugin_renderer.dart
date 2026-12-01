@@ -1,5 +1,5 @@
-// Renderer C of the 360 player on Windows (decision DP1 of Immuch360 Desktop, 9 October 2026): media_kit_video's
-// plugin draws the view itself. mpv draws each frame, as for a flat video, into an intermediate texture of the
+// Renderer C of the 360 player on Windows and Linux (decision DP1 of Immuch360 Desktop, 9 October 2026; Linux since
+// patch 19 of IMMUCH360-NOTE.md): media_kit_video's plugin draws the view itself. mpv draws each frame, as for a flat video, into an intermediate texture of the
 // video's size capped by a tier; one pass of the plugin draws the view from it into the player's texture, the one its
 // VideoController already gives Flutter, so the page keeps the Video widget, the controller and any pool of players.
 // Why not mpv's own renderer with a hook (renderer A): every view change went through glsl-shader-opts, which rebuilds
@@ -511,9 +511,14 @@ class PluginRenderer {
     );
   }
 
-  /// Where renderer C exists: this package's plugin draws it on Windows only for now. Elsewhere [attach] answers not
-  /// ok, and the video plays flat.
-  static bool get supported => !kIsWeb && Platform.isWindows;
+  /// Where renderer C exists: this package's plugin draws it on Windows and on Linux (patch 19 of IMMUCH360-NOTE.md:
+  /// the same pass, in the OpenGL ES 3.0 context of the Linux plugin). Elsewhere (macOS) [attach] answers not ok, and
+  /// the video plays flat; on Linux too when the plugin renders in software (no EGL, no OpenGL ES 3.0).
+  static bool get supported => !kIsWeb && (Platform.isWindows || Platform.isLinux);
+
+  /// Where two players may draw one raw file ([setPartner], patch 7): Windows only, where the players' ANGLE contexts
+  /// share their textures. On Linux a raw file of two streams is stacked in one player instead.
+  static bool get pairingSupported => !kIsWeb && Platform.isWindows;
 
   /// The default cap of the output's height, in lines: the render height cap of Immuch360's flat player
   /// ([VideoController.maxOutputHeight] there)
