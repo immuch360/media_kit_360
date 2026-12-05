@@ -216,13 +216,14 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # The Spatial passes of macOS in Metal (patch 18): the Swift of the macOS plugin type checked against the part of
-  # FlutterMacOS it uses (test/typecheck) and mpv's headers of common/darwin (no Flutter app: the example has no
-  # macOS folder; the app's macOS build compiles the plugin for real), the shaders embedded as embed_shaders.py
-  # writes them, then the passes run on the runner's Metal device (a virtual machine's paravirtual GPU) on a random dot
-  # stereo pair (test/spatial/main.swift)
+  # The Spatial passes of macOS in Metal (patch 18) and renderer C's 360 view drawn by their viewport (patch 20): the
+  # Swift of the macOS plugin type checked against the part of FlutterMacOS it uses (test/typecheck) and mpv's headers
+  # of common/darwin (no Flutter app: the example has no macOS folder; the app's macOS build compiles the plugin for
+  # real), the shaders embedded as embed_shaders.py writes them, then the passes run on the runner's Metal device (a
+  # virtual machine's paravirtual GPU): a random dot stereo pair, and frames coded by direction seen through the 360
+  # view (test/spatial/main.swift)
   macos:
-    name: macOS, the Spatial passes in Metal
+    name: macOS, the Spatial passes and the 360 view in Metal
     runs-on: macos-15
     timeout-minutes: 20
     defaults:
@@ -253,11 +254,39 @@ jobs:
             -I "$work/flutter" -I "$work/mpv" -Xcc -DGL_SILENCE_DEPRECATION -Xcc -DCOREVIDEO_SILENCE_GL_DEPRECATION \
             $(cat "$work/files.txt")
 
-      - name: The Spatial passes on the Metal device
+      # With the pixel buffers of TextureSW and TextureHW as the plugin makes them, to count the frames copied
+      - name: The Spatial passes and the 360 view on the Metal device
         run: |
           set -euo pipefail
           xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" -o "$RUNNER_TEMP/spatial_metal_test" \
-            media_kit_video/Sources/media_kit_video/plugin/spatial/*.swift test/spatial/main.swift
+            -Xcc -DGL_SILENCE_DEPRECATION \
+            media_kit_video/Sources/media_kit_video/plugin/spatial/*.swift \
+            media_kit_video/Sources/media_kit_video/plugin/common/TextureSWContext.swift \
+            media_kit_video/Sources/media_kit_video/plugin/gl/OpenGLHelpers.swift test/spatial/main.swift
+          "$RUNNER_TEMP/spatial_metal_test"
+
+  # The same test on an Intel Mac runner (macos-15-intel), whose Metal device is another virtual one
+  macos-intel:
+    name: macOS Intel, the Spatial passes and the 360 view in Metal
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/media_kit_video/macos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The Spatial passes and the 360 view on the Metal device
+        run: |
+          set -euo pipefail
+          system_profiler SPDisplaysDataType | sed -n '1,25p' || true
+          xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" -o "$RUNNER_TEMP/spatial_metal_test" \
+            -Xcc -DGL_SILENCE_DEPRECATION \
+            media_kit_video/Sources/media_kit_video/plugin/spatial/*.swift \
+            media_kit_video/Sources/media_kit_video/plugin/common/TextureSWContext.swift \
+            media_kit_video/Sources/media_kit_video/plugin/gl/OpenGLHelpers.swift test/spatial/main.swift
           "$RUNNER_TEMP/spatial_metal_test"
 
   windows:

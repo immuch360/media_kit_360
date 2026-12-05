@@ -165,6 +165,16 @@ final class SpatialMetalRenderer {
   var yawDegrees: Float = 0
   var pitchDegrees: Float = 0
   var fovDegrees: Float = 90
+  /// Immuch360, the 360 view of renderer C (IMMUCH360-NOTE.md, patch 20): the eye of the frame a mono view shows
+  /// ([SpatialMetalLayout.none]), in texture coordinates (origin xy, size zw): the whole frame for a 360 video, one
+  /// half for one eye of a 3D one
+  var eye = SpatialMetalRenderer.wholeFrame
+  /// The part of the sphere that eye covers, in fractions of the equirectangular frame of the whole sphere (u 0.5
+  /// ahead, v 0 up): [wholeFrame] for 360 degrees, [halfSphereCrop] for VR180
+  var crop = SpatialMetalRenderer.wholeFrame
+  /// The view rests: the sharper filter (Catmull-Rom, or four reads where the view shrinks the frame); false while
+  /// it moves (bilinear), as renderer C's uSharp
+  var sharp = true
   var quality: SpatialMetalQuality = .medium
   var adaptiveQuality = true
   /// The disparity map of the left eye instead of the view
@@ -176,6 +186,14 @@ final class SpatialMetalRenderer {
   let error: String
   /// The device's name, for the stats ("Apple M2", "Apple Paravirtual device")
   var deviceName: String { device.name }
+  /// The pipelines made, by the name of their function
+  let pipelineNames: [String]
+  /// Texels of the frame per pixel of the view at its centre, at the last draw of a view (renderer C's
+  /// uTexelsPerPixel), 0 before
+  private(set) var texelsPerPixel: Float = 0
+
+  static let wholeFrame = SIMD4<Float>(0, 0, 1, 1)
+  static let halfSphereCrop = SIMD4<Float>(0.25, 0, 0.5, 1)
 
   private static let searchRange = 24
   // The longer side of the views of an equirectangular eye, at most
@@ -213,7 +231,7 @@ final class SpatialMetalRenderer {
 
   /// Fails when the device cannot draw even the left eye (no command queue, the shaders do not compile); [reason]
   /// then says why
-  static func make(device: MTLDevice) -> (SpatialMetalRenderer?, String) {
+  static func make(device: MTLDevice, projectionOnly: Bool = false) -> (SpatialMetalRenderer?, String) {
     guard let commandQueue = device.makeCommandQueue() else {
       return (nil, "Metal: no command queue")
     }
@@ -224,6 +242,7 @@ final class SpatialMetalRenderer {
       return (nil, "Metal: the Spatial shaders do not compile: \(error)")
     }
     var problems: [String] = []
+    var made: [String] = []
     func render(_ fragment: String) -> MTLRenderPipelineState? {
       guard let vertexFunction = library.makeFunction(name: "spatialFullscreenVertex"),
         let fragmentFunction = library.makeFunction(name: fragment)
@@ -236,7 +255,9 @@ final class SpatialMetalRenderer {
       descriptor.fragmentFunction = fragmentFunction
       descriptor.colorAttachments[0].pixelFormat = SpatialMetalRenderer.pixelFormat
       do {
-        return try device.makeRenderPipelineState(descriptor: descriptor)
+        let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        made.append(fragment)
+        return pipeline
       } catch {
         problems.append("\(fragment): \(error)")
         return nil
@@ -254,6 +275,7 @@ final class SpatialMetalRenderer {
           problems.append("\(name) cannot run 64 threads per group")
           return nil
         }
+        made.append(name)
         return pipeline
       } catch {
         problems.append("\(name): \(error)")
@@ -275,7 +297,8 @@ final class SpatialMetalRenderer {
       consistency: compute("spatialConsistency"),
       blur: compute("spatialGuidedBlur"),
       temporal: compute("spatialTemporalBlend"),
-      error: problems.joined(separator: "; ")
+      error: problems.joined(separator: "; "),
+      pipelineNames: made
     )
     return (renderer, problems.joined(separator: "; "))
   }
@@ -292,7 +315,8 @@ final class SpatialMetalRenderer {
     consistency: MTLComputePipelineState?,
     blur: MTLComputePipelineState?,
     temporal: MTLComputePipelineState?,
-    error: String
+    error: String,
+    pipelineNames: [String]
   ) {
     self.device = device
     self.commandQueue = commandQueue
@@ -309,6 +333,7 @@ final class SpatialMetalRenderer {
       synthesis != nil && disparityView != nil && gray != nil && disparity != nil && consistency != nil
       && blur != nil && temporal != nil
     self.error = error
+    self.pipelineNames = pipelineNames
   }
 
   /// Forgets the previous disparity maps (a seek, a new layout), so that the old scene does not blend in
@@ -528,6 +553,18 @@ final class SpatialMetalRenderer {
   }
 
   // MARK: - Equirectangular eyes
+
+  /// Texels of a frame [frameWidth] wide per pixel of a view [outputHeight] lines high, [fovDegrees] vertically, at its
+  /// centre, for the eye [eye] covering [crop] of the sphere: renderer C's uTexelsPerPixel (projection_renderer.cc,
+  /// SetUniforms), which picks the filter (above 1.25 the view shrinks the frame)
+  static func texelsPerPixel(frameWidth: Int, eye: SIMD4<Float>, crop: SIMD4<Float>, fovDegrees: Float, outputHeight: Int)
+    -> Float
+  {
+    let texelsPerRadian = Double(frameWidth) * Double(eye.z) / (2 * Double.pi * Double(max(0.01, crop.z)))
+    let fov = Double(min(max(fovDegrees, 1), 170)) * Double.pi / 180
+    let pixelsPerRadian = Double(max(1, outputHeight)) / max(1e-6, 2 * tan(fov / 2))
+    return Float(texelsPerRadian / pixelsPerRadian)
+  }
 
   /// The two eye views of an equirectangular video, at the shape of the output, made again when its size changes
   private func eyeViewportTextures(width outputWidth: Int, height outputHeight: Int) -> (

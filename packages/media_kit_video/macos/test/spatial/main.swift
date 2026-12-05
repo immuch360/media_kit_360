@@ -1,9 +1,13 @@
-// Immuch360 (IMMUCH360-NOTE.md, patch 18): the Spatial passes of macOS (plugin/spatial) on the Mac's Metal device,
-// without Flutter or mpv. Built by swiftc with the three files of plugin/spatial:
+// Immuch360 (IMMUCH360-NOTE.md, patches 18 and 20): the Spatial passes of macOS (plugin/spatial) and renderer C's 360
+// view on the Mac's Metal device, without Flutter or mpv. Built by swiftc with the three files of plugin/spatial and
+// the two that make mpv's pixel buffers:
 //
 //   cd packages/media_kit_video/macos
-//   xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" -o /tmp/spatial_metal_test \
-//     media_kit_video/Sources/media_kit_video/plugin/spatial/*.swift test/spatial/main.swift && /tmp/spatial_metal_test
+//   xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" -o /tmp/spatial_metal_test -Xcc -DGL_SILENCE_DEPRECATION \
+//     media_kit_video/Sources/media_kit_video/plugin/spatial/*.swift \
+//     media_kit_video/Sources/media_kit_video/plugin/common/TextureSWContext.swift \
+//     media_kit_video/Sources/media_kit_video/plugin/gl/OpenGLHelpers.swift test/spatial/main.swift \
+//     && /tmp/spatial_metal_test
 //
 // What it checks, on a random dot stereo pair whose square stands 8 pixels nearer than its background (the right eye
 // shows it 8 pixels further left), side by side in an IOSurface pixel buffer as mpv's TextureHW and TextureSW make
@@ -15,7 +19,21 @@
 // - the output takes the shape of one eye inside the box, and the five pixels and the middle row of the probe;
 // - an equirectangular VR180 pair: ahead the picture, behind black;
 // - the time of a draw at the HIGH tier on this device.
-// Exits with 1 on the first failure.
+// Immuch360, patch 20, renderer C's 360 view drawn by the viewport pass alone (SetProjection, kind 0), on frames whose
+// colour is their own direction (red the longitude, green the latitude, blue 128), checked against the direction a
+// sphere seen from its centre shows at the probe's five pixels (renderer C's places, rows from the top):
+// - the setup of SetProjection's arguments: kind 0 drawn, the stitches refused with a reason, the frame cap of a tier;
+// - only the viewport and the passthrough made for a projection, no Spatial pass;
+// - a 360 frame: five views, the full sphere wrapping behind the viewer, nothing black;
+// - a VR180 side by side frame: the left eye's half sphere ahead, black behind, nothing of the right eye;
+// - a top and bottom 3D 360 frame: the top eye on the whole sphere, nothing of the bottom eye, the poles included;
+// - the sharper filter while the view rests (Catmull-Rom, a steeper edge than bilinear) and, on a 8192 x 4096 frame
+//   shrunk into a 640 x 360 view, the four reads (less shimmer than one bilinear read), with renderer C's texels per
+//   pixel in the stats;
+// - the frames of mpv's two pixel buffers (TextureSW's and TextureHW's) read without a copy, a plain buffer copied and
+//   counted; the stats in renderer C's shape.
+// Built with plugin/common/TextureSWContext.swift and plugin/gl/OpenGLHelpers.swift too (see the CI step).
+// Exits with 1 when a check failed.
 
 import CoreVideo
 import Foundation
@@ -328,6 +346,375 @@ if let big = SpatialMetalOutput.make(setup: bigSetup, viewpoint: 0.3).0,
   check(times[times.count / 2] < 1000, "a large draw completes")
 } else {
   check(false, "the passes for a 1920 x 1080 view")
+}
+
+// MARK: - Immuch360, patch 20: renderer C's 360 view
+
+/// A BGRA pixel buffer of [width] x [height] filled by [colour] (r, g, b of each pixel, top left origin); an IOSurface
+/// as mpv's are, or plain memory
+func makeFrame(
+  width: Int, height: Int, ioSurface: Bool = true, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8)
+) -> CVPixelBuffer {
+  var attributes: [CFString: Any] = [:]
+  if ioSurface {
+    attributes[kCVPixelBufferMetalCompatibilityKey] = true
+    attributes[kCVPixelBufferIOSurfacePropertiesKey] = [String: Any]()
+  }
+  var made: CVPixelBuffer?
+  let status = CVPixelBufferCreate(
+    kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &made)
+  precondition(status == kCVReturnSuccess, "CVPixelBufferCreate \(status)")
+  fill(made!, colour)
+  return made!
+}
+
+func fill(_ buffer: CVPixelBuffer, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8)) {
+  CVPixelBufferLockBaseAddress(buffer, [])
+  defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+  let width = CVPixelBufferGetWidth(buffer)
+  let height = CVPixelBufferGetHeight(buffer)
+  let stride = CVPixelBufferGetBytesPerRow(buffer)
+  let bytes = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+  for y in 0..<height {
+    let row = bytes + y * stride
+    for x in 0..<width {
+      let (r, g, b) = colour(x, y)
+      row[x * 4] = b
+      row[x * 4 + 1] = g
+      row[x * 4 + 2] = r
+      row[x * 4 + 3] = 255
+    }
+  }
+}
+
+/// Every pixel of a BGRA buffer as (r, g, b), row by row
+func pixels(_ buffer: CVPixelBuffer) -> (width: Int, height: Int, rgb: [(Int, Int, Int)]) {
+  CVPixelBufferLockBaseAddress(buffer, .readOnly)
+  defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+  let width = CVPixelBufferGetWidth(buffer)
+  let height = CVPixelBufferGetHeight(buffer)
+  let stride = CVPixelBufferGetBytesPerRow(buffer)
+  let bytes = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+  var rgb: [(Int, Int, Int)] = []
+  rgb.reserveCapacity(width * height)
+  for y in 0..<height {
+    for x in 0..<width {
+      let at = bytes + y * stride + x * 4
+      rgb.append((Int(at[2]), Int(at[1]), Int(at[0])))
+    }
+  }
+  return (width, height, rgb)
+}
+
+func coded(_ value: Double) -> UInt8 { UInt8(max(0, min(255, (value * 255).rounded()))) }
+
+/// The colour of a direction: red the longitude (-180 to 180 degrees), green the latitude (-90 to 90), blue 128
+func directionColour(longitude: Double, latitude: Double) -> (UInt8, UInt8, UInt8) {
+  (coded(longitude / 360 + 0.5), coded(latitude / 180 + 0.5), 128)
+}
+
+/// An equirectangular frame of the whole sphere coded by direction
+func sphereColour(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> (UInt8, UInt8, UInt8) {
+  directionColour(
+    longitude: (Double(x) + 0.5) / Double(width) * 360 - 180, latitude: 90 - (Double(y) + 0.5) / Double(height) * 180)
+}
+
+/// The direction a pixel of a view shows, longitude and latitude in degrees: renderer C's formula (projection_view.h,
+/// projection_shaders.h), the first row the top of the view
+func viewDirection(yaw: Double, pitch: Double, fov: Double, width: Int, height: Int, x: Int, y: Int) -> (Double, Double) {
+  let half = tan(fov * Double.pi / 360)
+  let aspect = Double(width) / Double(height)
+  let tx = (Double(x) + 0.5) / Double(width)
+  let ty = (Double(y) + 0.5) / Double(height)
+  let rx = -half * aspect + 2 * half * aspect * tx
+  let ry = half - 2 * half * ty
+  let cy = cos(yaw * Double.pi / 180)
+  let sy = sin(yaw * Double.pi / 180)
+  let cp = cos(pitch * Double.pi / 180)
+  let sp = sin(pitch * Double.pi / 180)
+  let dx = cy * rx - sy * sp * ry + sy * cp
+  let dy = cp * ry + sp
+  let dz = -sy * rx - cy * sp * ry + cy * cp
+  let n = (dx * dx + dy * dy + dz * dz).squareRoot()
+  return (atan2(dx, dz) * 180 / Double.pi, asin(dy / n) * 180 / Double.pi)
+}
+
+func wrapDegrees(_ degrees: Double) -> Double {
+  var value = (degrees + 180).truncatingRemainder(dividingBy: 360)
+  if value < 0 { value += 360 }
+  return value - 180
+}
+
+/// The probe's five places, renderer C's (ProjectionRenderer::ReadProbe): rows from the top of the view
+func probePoints(_ width: Int, _ height: Int) -> [(Int, Int)] {
+  [
+    (width / 2, height / 2), (width / 2, height / 8), (width / 2, height - height / 8 - 1), (width / 8, height / 2),
+    (width - width / 8 - 1, height / 2),
+  ]
+}
+
+/// SetProjection's arguments as the plugin hands them over (ProjectionSetup.toArguments, Float64List unpacked)
+func projectionArguments(
+  kind: Int = 0, eye: [Double] = [0, 0, 1, 1], crop: [Double] = [0, 0, 1, 1], maxFrameWidth: Int = 2880,
+  maxFramePixels: Int = 2880 * 1440, width: Int = 320, height: Int = 180
+) -> [String: Any] {
+  [
+    "enabled": NSNumber(value: true), "kind": NSNumber(value: kind), "eye": eye, "crop": crop,
+    "tracks": NSNumber(value: 1), "streamsEnabled": [1.0, 1.0], "maxFrameWidth": NSNumber(value: maxFrameWidth),
+    "maxFramePixels": NSNumber(value: maxFramePixels), "outputWidth": NSNumber(value: width),
+    "outputHeight": NSNumber(value: height), "maxOutputHeight": NSNumber(value: 1440),
+    "partnerStream": NSNumber(value: false), "secondary": NSNumber(value: false), "aspect": NSNumber(value: 0.0),
+  ]
+}
+
+func projectionOutput(_ arguments: [String: Any]) -> SpatialMetalOutput? {
+  let (setup, reason) = SpatialMetalOutput.Setup.projection(from: arguments)
+  guard let setup else {
+    check(false, "a projection setup: \(reason ?? "no reason")")
+    return nil
+  }
+  let (made, why) = SpatialMetalOutput.make(setup: setup, viewpoint: nil)
+  if made == nil {
+    check(false, "a projection output: \(why)")
+  }
+  made?.frameSource = "test"
+  return made
+}
+
+/// The view of [source] at a view: the probe's five pixels and the middle row, the output's size, the stats, and the
+/// output's buffer
+func drawView(
+  _ output: SpatialMetalOutput, _ source: CVPixelBuffer, yaw: Float, pitch: Float, fov: Float, sharp: Bool = true
+) -> (probe: [Int], row: [Int], width: Int, height: Int, stats: [String: Any], buffer: CVPixelBuffer?) {
+  output.setView(yaw: yaw, pitch: pitch, fov: fov, sharp: sharp)
+  let size = output.outputSize(
+    frame: CGSize(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source)))
+  _ = output.stats(probe: true)
+  let drawn = output.draw(source: source, size: size, newFrame: true)
+  let stats = output.stats(probe: false)
+  return (
+    stats["probe"] as? [Int] ?? [], stats["probeRow"] as? [Int] ?? [], Int(size.width), Int(size.height), stats,
+    drawn ? output.current : nil
+  )
+}
+
+enum Expect { case coded, black, either }
+
+/// Checks the probe of a view against the sphere: [expect] gives, for a direction, whether the frame's colour or black
+/// must show there. Points near the seam behind (where the frame's red jumps) and near the poles are left out of the
+/// colour check.
+func checkProbe(
+  _ name: String, _ drawn: (probe: [Int], row: [Int], width: Int, height: Int, stats: [String: Any], buffer: CVPixelBuffer?),
+  yaw: Double, pitch: Double, fov: Double, tolerance: Double = 2.5, expect: (Double, Double) -> Expect = { _, _ in .coded }
+) {
+  guard drawn.probe.count == 5 else {
+    check(false, "\(name): five probe pixels (\(drawn.probe.count))")
+    return
+  }
+  var worst = 0.0
+  var problems: [String] = []
+  for (index, point) in probePoints(drawn.width, drawn.height).enumerated() {
+    let pixel = drawn.probe[index]
+    let r = Double(pixel & 0xff)
+    let g = Double((pixel >> 8) & 0xff)
+    let b = (pixel >> 16) & 0xff
+    let (wantLon, wantLat) = viewDirection(
+      yaw: yaw, pitch: pitch, fov: fov, width: drawn.width, height: drawn.height, x: point.0, y: point.1)
+    switch expect(wantLon, wantLat) {
+    case .black:
+      if r > 3 || g > 3 || b > 3 {
+        problems.append("point \(index) not black: \(Int(r)), \(Int(g)), \(b)")
+      }
+    case .coded:
+      if abs(b - 128) > 3 {
+        problems.append("point \(index) is not the eye's colour: \(Int(r)), \(Int(g)), \(b)")
+        continue
+      }
+      if abs(wantLon) > 172 || abs(wantLat) > 80 {
+        continue
+      }
+      let lon = (r / 255 - 0.5) * 360
+      let lat = (g / 255 - 0.5) * 180
+      let error = max(abs(wrapDegrees(lon - wantLon)) * cos(wantLat * Double.pi / 180), abs(lat - wantLat))
+      worst = max(worst, error)
+      if error > tolerance {
+        problems.append(
+          String(format: "point %d shows (%.1f, %.1f), the sphere (%.1f, %.1f)", index, lon, lat, wantLon, wantLat))
+      }
+    case .either:
+      break
+    }
+  }
+  check(problems.isEmpty, "\(name): " + (problems.isEmpty ? String(format: "worst %.2f degrees", worst) : problems.joined(separator: "; ")))
+}
+
+// 7. SetProjection's setup
+let full360 = projectionArguments()
+let (parsed, parsedReason) = SpatialMetalOutput.Setup.projection(from: full360)
+check(parsed?.projection == true && parsed?.layout == SpatialMetalLayout.none && parsed?.equirect == true,
+  "kind 0 is drawn: an equirectangular frame through the viewport alone (\(parsedReason ?? "ok"))")
+let (vr180Parsed, _) = SpatialMetalOutput.Setup.projection(from: projectionArguments(eye: [0, 0, 0.5, 1], crop: [0.25, 0, 0.5, 1]))
+check(
+  vr180Parsed?.eye == SIMD4<Float>(0, 0, 0.5, 1) && vr180Parsed?.crop == SIMD4<Float>(0.25, 0, 0.5, 1),
+  "the eye and the part of the sphere of a VR180 eye: \(String(describing: vr180Parsed?.eye)), \(String(describing: vr180Parsed?.crop))")
+var numbersArguments = full360
+numbersArguments["eye"] = [NSNumber(value: 0.0), NSNumber(value: 0.5), NSNumber(value: 1.0), NSNumber(value: 0.5)]
+check(SpatialMetalOutput.Setup.projection(from: numbersArguments).setup?.eye == SIMD4<Float>(0, 0.5, 1, 0.5), "a rectangle of numbers")
+for kind in [1, 2, 4] {
+  let (refused, why) = SpatialMetalOutput.Setup.projection(from: projectionArguments(kind: kind))
+  check(refused == nil && (why ?? "").contains("not on this system yet"), "kind \(kind) answered with its reason: \(why ?? "none")")
+}
+if let full = SpatialMetalOutput.Setup.projection(from: projectionArguments(maxFrameWidth: 8192, maxFramePixels: 8192 * 4096)).setup,
+  let tier2880 = parsed
+{
+  let fullMade = SpatialMetalOutput.make(setup: full, viewpoint: nil).0
+  let smallMade = SpatialMetalOutput.make(setup: tier2880, viewpoint: nil).0
+  let eightK = CGSize(width: 8192, height: 4096)
+  check(fullMade?.frameSize(video: eightK) == eightK, "the full tier draws an 8K frame at its size: \(String(describing: fullMade?.frameSize(video: eightK)))")
+  check(
+    smallMade?.frameSize(video: eightK) == CGSize(width: 2880, height: 1440),
+    "the 2880 tier caps it: \(String(describing: smallMade?.frameSize(video: eightK)))")
+  check(fullMade?.outputSize(frame: eightK) == CGSize(width: 320, height: 180), "the output is the box Dart gives")
+}
+
+// 8. A projection makes the viewport alone
+if let mono = projectionOutput(full360) {
+  check(
+    mono.renderer.pipelineNames == ["spatialPassthroughFragment", "spatialViewportFragment"],
+    "a projection makes the viewport and the passthrough only: \(mono.renderer.pipelineNames)")
+  check(mono.renderer.error.isEmpty, "and nothing failed: \(mono.renderer.error)")
+}
+
+// 9. A 360 frame coded by direction: five views, the sphere wraps behind the viewer
+let sphereFrame = makeFrame(width: 512, height: 256) { sphereColour($0, $1, 512, 256) }
+if let mono = projectionOutput(full360) {
+  for (yaw, pitch, fov) in [(0.0, 0.0, 90.0), (90, 0, 90), (170, 0, 90), (30, 30, 90), (-120, -25, 70)] {
+    let drawn = drawView(mono, sphereFrame, yaw: Float(yaw), pitch: Float(pitch), fov: Float(fov))
+    checkProbe("360, view (\(yaw), \(pitch), \(fov))", drawn, yaw: yaw, pitch: pitch, fov: fov)
+    if let buffer = drawn.buffer {
+      let all = pixels(buffer)
+      let off = all.rgb.filter { abs($0.2 - 128) > 3 }.count
+      check(off == 0, "360, view (\(yaw), \(pitch), \(fov)): every pixel shows the sphere, none black (\(off) off)")
+    }
+  }
+  let stats = mono.stats(probe: false)
+  for key in [
+    "enabled", "frames", "redraws", "failed", "frameMs", "redrawMs", "lockedMs", "frameWidth", "frameHeight",
+    "outputWidth", "outputHeight", "glRenderer", "copiedFrames", "frameSource", "texelsPerPixel",
+  ] {
+    check(stats[key] != nil, "the stats give \(key)")
+  }
+  check((stats["glRenderer"] as? String ?? "").hasPrefix("Metal ("), "the renderer is named Metal (\(stats["glRenderer"] ?? "-"))")
+}
+
+// 10. VR180 side by side: the left eye covers the front half of the sphere, the right eye is another colour
+let vr180Frame = makeFrame(width: 512, height: 256) { x, y in
+  if x >= 256 { return (40, 200, 230) }
+  return directionColour(longitude: -90 + (Double(x) + 0.5) / 256 * 180, latitude: 90 - (Double(y) + 0.5) / 256 * 180)
+}
+if let vr180 = projectionOutput(projectionArguments(eye: [0, 0, 0.5, 1], crop: [0.25, 0, 0.5, 1])) {
+  let halfSphere: (Double, Double) -> Expect = { lon, _ in abs(lon) < 87 ? .coded : (abs(lon) > 93 ? .black : .either) }
+  for (yaw, pitch, fov) in [(0.0, 0.0, 90.0), (40, 20, 90), (-30, -40, 80), (180, 0, 60), (120, 10, 90)] {
+    let drawn = drawView(vr180, vr180Frame, yaw: Float(yaw), pitch: Float(pitch), fov: Float(fov))
+    checkProbe("VR180, view (\(yaw), \(pitch), \(fov))", drawn, yaw: yaw, pitch: pitch, fov: fov, expect: halfSphere)
+    if let buffer = drawn.buffer {
+      let right = pixels(buffer).rgb.filter { $0.2 > 160 }.count
+      check(right == 0, "VR180, view (\(yaw), \(pitch), \(fov)): nothing of the right eye (\(right) pixels)")
+    }
+  }
+}
+
+// 11. A top and bottom 3D 360 frame: the top (left) eye on the whole sphere, the bottom eye magenta
+let topBottomFrame = makeFrame(width: 256, height: 256) { x, y in
+  y >= 128 ? (230, 40, 230) : sphereColour(x, y, 256, 128)
+}
+if let topBottom = projectionOutput(projectionArguments(eye: [0, 0, 1, 0.5])) {
+  for (yaw, pitch, fov) in [(0.0, 0.0, 90.0), (170, 0, 90), (0, -60, 90), (45, 65, 90)] {
+    for sharp in [true, false] {
+      let drawn = drawView(topBottom, topBottomFrame, yaw: Float(yaw), pitch: Float(pitch), fov: Float(fov), sharp: sharp)
+      checkProbe("3D 360 top and bottom, view (\(yaw), \(pitch), \(fov)), sharp \(sharp)", drawn, yaw: yaw, pitch: pitch, fov: fov)
+      if let buffer = drawn.buffer {
+        let off = pixels(buffer).rgb.filter { abs($0.2 - 128) > 3 }.count
+        check(off == 0, "3D 360, view (\(yaw), \(pitch), \(fov)), sharp \(sharp): the top eye only, the poles included (\(off) off)")
+      }
+    }
+  }
+}
+
+// 12. The sharper filter at rest: a black and white edge at longitude 0, magnified
+let edgeFrame = makeFrame(width: 256, height: 128) { x, _ in x < 128 ? (0, 0, 0) : (255, 255, 255) }
+if let edge = projectionOutput(projectionArguments(width: 256, height: 256)) {
+  func steepest(_ row: [Int]) -> Int {
+    var best = 0
+    for index in 1..<max(row.count, 1) {
+      best = max(best, abs(Int(row[index] & 0xff) - Int(row[index - 1] & 0xff)))
+    }
+    return best
+  }
+  let moving = drawView(edge, edgeFrame, yaw: 0, pitch: 0, fov: 60, sharp: false)
+  let resting = drawView(edge, edgeFrame, yaw: 0, pitch: 0, fov: 60, sharp: true)
+  let texels = resting.stats["texelsPerPixel"] as? Double ?? 0
+  let want = Double(SpatialMetalRenderer.texelsPerPixel(frameWidth: 256, eye: SpatialMetalRenderer.wholeFrame, crop: SpatialMetalRenderer.wholeFrame, fovDegrees: 60, outputHeight: 256))
+  check(abs(texels - want) < 0.001 && texels < 1.25, String(format: "a magnified view: %.3f texels a pixel (renderer C's formula %.3f)", texels, want))
+  let movingStep = steepest(moving.row)
+  let restingStep = steepest(resting.row)
+  check(
+    Double(restingStep) > 1.15 * Double(movingStep),
+    "at rest Catmull-Rom draws a steeper edge than bilinear while moving: \(restingStep) against \(movingStep) a pixel")
+}
+
+// 13. An 8192 x 4096 frame shrunk into a 640 x 360 view: four reads at rest, against the shimmer of one bilinear read
+var noiseState: UInt32 = 20261205
+let noiseFrame = makeFrame(width: 8192, height: 4096) { _, _ in
+  noiseState = noiseState &* 1_103_515_245 &+ 12345
+  let value: UInt8 = (noiseState >> 16) & 1 == 0 ? 0 : 255
+  return (value, value, value)
+}
+if let shrunk = projectionOutput(projectionArguments(maxFrameWidth: 8192, maxFramePixels: 8192 * 4096, width: 640, height: 360)) {
+  func spread(_ buffer: CVPixelBuffer?) -> Double {
+    guard let buffer else { return -1 }
+    let values = pixels(buffer).rgb.map { Double($0.1) }
+    let mean = values.reduce(0, +) / Double(max(values.count, 1))
+    return (values.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(max(values.count, 1))).squareRoot()
+  }
+  let moving = drawView(shrunk, noiseFrame, yaw: 20, pitch: 10, fov: 90, sharp: false)
+  let movingSpread = spread(moving.buffer)
+  let start = CFAbsoluteTimeGetCurrent()
+  let resting = drawView(shrunk, noiseFrame, yaw: 20, pitch: 10, fov: 90, sharp: true)
+  let milliseconds = (CFAbsoluteTimeGetCurrent() - start) * 1000
+  let restingSpread = spread(resting.buffer)
+  let texels = resting.stats["texelsPerPixel"] as? Double ?? 0
+  check(abs(texels - 8192 / (2 * Double.pi) / 180) < 0.05, String(format: "8192 texels around the sphere in 360 lines of 90 degrees: %.2f texels a pixel", texels))
+  check(
+    restingSpread > 0 && restingSpread < 0.75 * movingSpread,
+    String(format: "an 8K frame shrunk, at rest: the four reads spread %.1f against %.1f for one read", restingSpread, movingSpread))
+  check(
+    (resting.stats["frameWidth"] as? Int) == 8192 && (resting.stats["frameHeight"] as? Int) == 4096,
+    "the 8K frame read at its size by \(device.name)")
+  print(String(format: "an 8192 x 4096 frame to a 640 x 360 view at rest: %.1f ms with the probe on %@", milliseconds, device.name))
+}
+
+// 14. mpv's own pixel buffers are read without a copy; a plain buffer is copied, and counted
+if let copies = projectionOutput(full360) {
+  let size = CGSize(width: 512, height: 256)
+  // drawView reads the stats after its draw: the counts of that draw alone
+  let software = TextureSWContext(size: size).pixelBuffer
+  fill(software) { sphereColour($0, $1, 512, 256) }
+  let drawnSoftware = drawView(copies, software, yaw: 0, pitch: 0, fov: 90)
+  let hardware = OpenGLHelpers.createPixelBuffer(size)
+  fill(hardware) { sphereColour($0, $1, 512, 256) }
+  let drawnHardware = drawView(copies, hardware, yaw: 0, pitch: 0, fov: 90)
+  let plain = makeFrame(width: 512, height: 256, ioSurface: false) { sphereColour($0, $1, 512, 256) }
+  let drawnPlain = drawView(copies, plain, yaw: 0, pitch: 0, fov: 90)
+  for (name, drawn, want) in [
+    ("TextureSW's pixel buffer is read without a copy", drawnSoftware, 0),
+    ("TextureHW's pixel buffer is read without a copy", drawnHardware, 0),
+    ("a buffer that is no IOSurface is copied, and counted", drawnPlain, 1),
+  ] {
+    let counted = drawn.stats["copiedFrames"] as? Int ?? -1
+    check(counted == want, "\(name) (\(counted) copied)")
+    checkProbe("the view of that buffer", drawn, yaw: 0, pitch: 0, fov: 90)
+  }
 }
 
 if failures > 0 {

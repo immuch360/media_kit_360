@@ -28,6 +28,59 @@ final class SpatialMetalOutput {
     var outputWidth = 1
     var outputHeight = 1
     var maxOutputHeight = 1440
+    /// Immuch360 (IMMUCH360-NOTE.md, patch 20): renderer C's 360 view (VideoOutputManager.SetProjection, kind 0), the
+    /// viewport alone on [eye] covering [crop] of the sphere, no Spatial pass
+    var projection = false
+    var eye = SpatialMetalRenderer.wholeFrame
+    var crop = SpatialMetalRenderer.wholeFrame
+
+    /// The setup of renderer C's SetProjection (ProjectionSetup.toArguments of lib/src/projection_output.dart): kind
+    /// 0, an equirectangular frame, is drawn here; the stitches (kinds 1 and 2) and the flat film of the headset view
+    /// (kind 4) are not yet, and give the reason instead. Lists come as [Double] (the plugin unpacks Flutter's
+    /// Float64List first) or [NSNumber].
+    static func projection(from arguments: [String: Any]) -> (setup: Setup?, reason: String?) {
+      func int(_ key: String, _ fallback: Int) -> Int {
+        if let number = arguments[key] as? NSNumber { return number.intValue }
+        if let text = arguments[key] as? String, let value = Int(text) { return value }
+        return fallback
+      }
+      func rect(_ key: String) -> SIMD4<Float>? {
+        let values: [Double]
+        if let doubles = arguments[key] as? [Double] {
+          values = doubles
+        } else if let numbers = arguments[key] as? [NSNumber] {
+          values = numbers.map { $0.doubleValue }
+        } else {
+          return nil
+        }
+        guard values.count == 4, values.allSatisfy({ $0.isFinite }), values[2] > 0, values[3] > 0 else { return nil }
+        return SIMD4<Float>(Float(values[0]), Float(values[1]), Float(values[2]), Float(values[3]))
+      }
+      let kind = int("kind", 0)
+      guard kind == 0 else {
+        let name = [1: "the stitch of a raw fisheye pair", 2: "the stitch of a raw EAC pair", 4: "a flat film"][kind]
+          ?? "kind \(kind)"
+        return (nil, "not on this system yet: \(name) is drawn on Windows and Linux")
+      }
+      if (arguments["partnerStream"] as? NSNumber)?.boolValue == true || (arguments["secondary"] as? NSNumber)?.boolValue == true {
+        return (nil, "not on this system yet: two players for one raw file")
+      }
+      var setup = Setup()
+      setup.projection = true
+      setup.layout = .none
+      setup.equirect = true
+      setup.halfSphere = false
+      setup.quality = .low
+      setup.adaptive = false
+      setup.eye = rect("eye") ?? SpatialMetalRenderer.wholeFrame
+      setup.crop = rect("crop") ?? SpatialMetalRenderer.wholeFrame
+      setup.maxFrameWidth = max(16, int("maxFrameWidth", 2880))
+      setup.maxFramePixels = max(256, int("maxFramePixels", 2880 * 1440))
+      setup.outputWidth = max(1, int("outputWidth", 1))
+      setup.outputHeight = max(1, int("outputHeight", 1))
+      setup.maxOutputHeight = max(2, int("maxOutputHeight", 1440))
+      return (setup, nil)
+    }
 
     /// The arguments of VideoOutputManager.SetSpatial
     static func from(_ arguments: [String: Any]) -> Setup {
@@ -66,13 +119,19 @@ final class SpatialMetalOutput {
   private(set) var current: CVPixelBuffer?
   // A frame that is no IOSurface is copied into this texture
   private var uploadTexture: MTLTexture?
+  /// How mpv hands its frames over ("TextureHW": OpenGL into IOSurfaces; "TextureSW": its software renderer), for the
+  /// stats; set by the video output
+  var frameSource = ""
+  // Frames copied through [uploadTexture] since the previous stats (0 when every frame is an IOSurface), read and
+  // written under the lock
+  private var copiedFrames = 0
   // Whether the disparity settled on the frame shown since mpv last drew one
   private var settled = false
 
   // Set from the platform thread
   private let lock = NSLock()
   private var requestedViewpoint: Float = 0.5
-  private var view = (yaw: Float(0), pitch: Float(0), fov: Float(90))
+  private var view = (yaw: Float(0), pitch: Float(0), fov: Float(90), sharp: true)
   private var debug = false
   private var probeRequested = false
 
@@ -94,7 +153,7 @@ final class SpatialMetalOutput {
     guard let device = MTLCreateSystemDefaultDevice() else {
       return (nil, "Metal: no device")
     }
-    let (made, reason) = SpatialMetalRenderer.make(device: device)
+    let (made, reason) = SpatialMetalRenderer.make(device: device, projectionOnly: setup.projection)
     guard let renderer = made else {
       return (nil, reason)
     }
@@ -132,6 +191,10 @@ final class SpatialMetalOutput {
     renderer.layout = newSetup.layout
     renderer.equirect = newSetup.equirect
     renderer.halfSphere = newSetup.halfSphere
+    renderer.eye = newSetup.eye
+    renderer.crop = newSetup.projection
+      ? newSetup.crop
+      : (newSetup.halfSphere ? SpatialMetalRenderer.halfSphereCrop : SpatialMetalRenderer.wholeFrame)
     renderer.adaptiveQuality = newSetup.adaptive
   }
 
@@ -143,8 +206,9 @@ final class SpatialMetalOutput {
 
   var viewpoint: Float { locked { requestedViewpoint } }
 
-  func setView(yaw: Float, pitch: Float, fov: Float) {
-    locked { view = (yaw, pitch, fov) }
+  /// The view; [sharp] while it rests (renderer C's SetView sends it; the Spatial page does not, and gets true)
+  func setView(yaw: Float, pitch: Float, fov: Float, sharp: Bool = true) {
+    locked { view = (yaw, pitch, fov, sharp) }
   }
 
   func setDebug(_ disparityMap: Bool) {
@@ -215,6 +279,7 @@ final class SpatialMetalOutput {
     renderer.yawDegrees = view.yaw
     renderer.pitchDegrees = view.pitch
     renderer.fovDegrees = view.fov
+    renderer.sharp = view.sharp
     renderer.showDisparity = debug
     if newFrame {
       settled = false
@@ -222,9 +287,11 @@ final class SpatialMetalOutput {
     let settle = newFrame || settled ? 0 : 3
     var drawn = false
     var output: CVPixelBuffer?
+    var copied = 0
     if let input = texture(of: source), let target = nextOutputBuffer(size: size),
       let targetTexture = texture(of: target)
     {
+      copied = (input.copied ? 1 : 0) + (targetTexture.copied ? 1 : 0)
       drawn = renderer.draw(source: input.texture, target: targetTexture.texture, newFrame: newFrame, settle: settle)
       withExtendedLifetime(input.keep) {}
       withExtendedLifetime(targetTexture.keep) {}
@@ -260,6 +327,7 @@ final class SpatialMetalOutput {
         failed += 1
       }
       frameSize = (CVPixelBufferGetWidth(source), CVPixelBufferGetHeight(source))
+      copiedFrames += copied
       counters.draws += taken.draws
       counters.disparityRuns += taken.disparityRuns
       counters.settleRuns += taken.settleRuns
@@ -273,8 +341,8 @@ final class SpatialMetalOutput {
     return drawn
   }
 
-  /// A Metal view of [buffer], with what must stay alive while the GPU reads it
-  private func texture(of buffer: CVPixelBuffer) -> (texture: MTLTexture, keep: AnyObject?)? {
+  /// A Metal view of [buffer], with what must stay alive while the GPU reads it, and whether its pixels were copied
+  private func texture(of buffer: CVPixelBuffer) -> (texture: MTLTexture, keep: AnyObject?, copied: Bool)? {
     let width = CVPixelBufferGetWidth(buffer)
     let height = CVPixelBufferGetHeight(buffer)
     guard width > 0, height > 0 else { return nil }
@@ -292,7 +360,7 @@ final class SpatialMetalOutput {
         &made
       )
       if status == kCVReturnSuccess, let made, let texture = CVMetalTextureGetTexture(made) {
-        return (texture, made)
+        return (texture, made, false)
       }
     }
     // Not an IOSurface: a copy of its pixels (an output buffer is always one)
@@ -317,7 +385,7 @@ final class SpatialMetalOutput {
       withBytes: base,
       bytesPerRow: CVPixelBufferGetBytesPerRow(buffer)
     )
-    return (uploadTexture, nil)
+    return (uploadTexture, nil, true)
   }
 
   /// The next of the three output buffers, made again at a new size
@@ -396,6 +464,7 @@ final class SpatialMetalOutput {
       renderer.stereo, renderer.quality.rawValue, renderer.renderFps, renderer.disparityFps, renderer.gpuMs,
       renderer.mapSize, renderer.error, renderer.deviceName
     )
+    let texelsPerPixel = renderer.texelsPerPixel
     return locked {
       var map: [String: Any] = [
         "enabled": true,
@@ -432,6 +501,12 @@ final class SpatialMetalOutput {
         "drawnWidth": drawnSize.width,
         "drawnHeight": drawnSize.height,
         "showDisparity": debug,
+        // Immuch360, patch 20: renderer C's 360 view, the way mpv's frames come, and the frames copied on their way
+        "projection": setup.projection,
+        "frameSource": frameSource,
+        "copiedFrames": copiedFrames,
+        "texelsPerPixel": Double(texelsPerPixel),
+        "sharp": view.sharp,
       ]
       if let probe {
         map["probe"] = probe.map { Int($0) }
@@ -446,6 +521,7 @@ final class SpatialMetalOutput {
       failed = 0
       frameMs = []
       redrawMs = []
+      copiedFrames = 0
       counters = SpatialMetalCounters()
       if wanted {
         probeRequested = true
