@@ -299,6 +299,9 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
       // the view when mpv has no new frame
       projection->Draw(render_context, video_output_get_handle(video_output),
                        self->fbo, required_width, required_height);
+      // Immuch360 (patch 21): the Spatial passes' next settling draw of a
+      // paused picture, by a GLib timer that marks this texture
+      video_output_arm_settle(video_output, projection->NextSettleNs());
     } else {
     // Bind mpv's FBO
     glBindFramebuffer(GL_FRAMEBUFFER, self->fbo);

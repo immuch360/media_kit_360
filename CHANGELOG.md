@@ -1,5 +1,17 @@
 # Changelog
 
+## Next (branch `spatial-linux`, not tagged)
+
+- **The Spatial 2.5D passes on Linux (IMMUCH360-NOTE.md, patch 21).** `SetSpatial`, `SetViewpoint`,
+  `SetSpatialDebug` and `SpatialStats` answered by the Linux plugin with the passes of Windows
+  (`common/renderer/spatial_renderer.cc`, built through libepoxy), on renderer C of patch 19: drawn on Flutter's
+  raster thread into the FBO of the texture Flutter shows (a target framebuffer, as renderer C's), a flat stereo
+  output at one eye's shape, the settling of a paused picture by a GLib timer. Flat side by side and top and bottom
+  videos, VR180 and 3D 360. The CI runs the passes as the Linux plugin builds them on Mesa (each extreme viewpoint
+  against its eye, a 3D 360 frame against renderer C's view of each eye, VR180), and the example's new integration
+  test plays a stereo clip through them on a virtual screen. Tried on Mesa's software renderer in CI, and on an
+  Intel Iris Xe (Mesa iris) by hand: not yet on NVIDIA's EGL, nor on a Wayland desktop.
+
 ## Next (branch `sphere-linux`, not tagged)
 
 - **Renderer C on Linux (IMMUCH360-NOTE.md, patch 19).** The 360 view is drawn on Linux by the pass Windows draws

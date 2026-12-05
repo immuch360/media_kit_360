@@ -24,6 +24,12 @@ void Keep(std::vector<double>& times, double value) {
   }
 }
 
+int64_t SteadyNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 double MillisecondsSince(std::chrono::steady_clock::time_point start) {
   return std::chrono::duration<double, std::milli>(
              std::chrono::steady_clock::now() - start)
@@ -219,6 +225,38 @@ std::optional<ProjectionSetup> LinuxProjection::SetupOf(FlValue* arguments) {
   return setup;
 }
 
+// As Windows' ToSpatialSetup (media_kit_video_plugin.cc): renderer C's kind 0
+// draws the frame into the intermediate texture, the passes draw the output
+std::optional<ProjectionSetup> LinuxProjection::SpatialSetupOf(
+    FlValue* arguments) {
+  if (!ToBool(Find(arguments, "enabled"), false)) {
+    return std::nullopt;
+  }
+  ProjectionSetup setup;
+  setup.kind = 0;
+  setup.max_frame_width =
+      static_cast<int32_t>(ToInt64(Find(arguments, "maxFrameWidth"), 3840));
+  setup.max_frame_pixels =
+      ToInt64(Find(arguments, "maxFramePixels"), 3840LL * 2160LL);
+  setup.output_width =
+      static_cast<int32_t>(ToInt64(Find(arguments, "outputWidth"), 1));
+  setup.output_height =
+      static_cast<int32_t>(ToInt64(Find(arguments, "outputHeight"), 1));
+  setup.max_output_height = static_cast<int32_t>(
+      ToInt64(Find(arguments, "maxOutputHeight"), setup.max_output_height));
+  SpatialSetup spatial;
+  spatial.layout = static_cast<int32_t>(
+      std::clamp<int64_t>(ToInt64(Find(arguments, "layout"), 0), 0, 4));
+  spatial.projection = static_cast<int32_t>(
+      std::clamp<int64_t>(ToInt64(Find(arguments, "projection"), 0), 0, 1));
+  spatial.half_sphere = ToBool(Find(arguments, "halfSphere"), false);
+  spatial.quality = static_cast<int32_t>(
+      std::clamp<int64_t>(ToInt64(Find(arguments, "quality"), 1), 0, 2));
+  spatial.adaptive = ToBool(Find(arguments, "adaptive"), true);
+  setup.spatial = spatial;
+  return setup;
+}
+
 ProjectionView LinuxProjection::ViewOf(FlValue* arguments) {
   ProjectionView view;
   view.yaw = static_cast<float>(ToDouble(Find(arguments, "yaw"), 0.0));
@@ -255,6 +293,14 @@ bool LinuxProjection::OutputSize(int32_t* width, int32_t* height) const {
     return false;
   }
   setup->OutputSize(width, height);
+  // Immuch360 (patch 21): a flat stereo video shows one eye's shape inside the
+  // box, as Windows' OutputSizeOf; the box while the video's size is unknown
+  if (setup->spatial.has_value() && setup->spatial->projection == 0 &&
+      handle_ != nullptr) {
+    const auto [video_width, video_height] = VideoParamsSize(handle_);
+    SpatialRenderer::OutputSize(*setup->spatial, video_width, video_height,
+                                *width, *height, width, height);
+  }
   return true;
 }
 
@@ -291,14 +337,30 @@ FlValue* LinuxProjection::Configure(std::optional<ProjectionSetup> setup,
     renderer_ = std::make_unique<ProjectionRenderer>();
   }
   // The pass of this kind compiled and linked now: a driver that refuses it
-  // refuses the projection with the shader's log, and the page plays flat
-  const bool ready = renderer_->Prepare(client_version) &&
-                     renderer_->PrepareProgram(setup->kind);
+  // refuses the projection with the shader's log, and the page plays flat.
+  // Immuch360 (patch 21): the Spatial passes draw the output instead of the
+  // view: theirs are compiled instead, all of them, the disparity pass's loops
+  // included, and a refusal is the projection's, as on Windows
+  const bool spatial = setup->spatial.has_value();
+  bool ready = renderer_->Prepare(client_version) &&
+               (spatial || renderer_->PrepareProgram(setup->kind));
+  std::string reason = renderer_->error();
+  if (ready && spatial) {
+    if (spatial_renderer_ == nullptr) {
+      spatial_renderer_ = std::make_unique<SpatialRenderer>();
+    }
+    ready = spatial_renderer_->Prepare(client_version) &&
+            spatial_renderer_->PreparePrograms();
+    reason = spatial_renderer_->error();
+  } else if (ready && spatial_renderer_ != nullptr) {
+    spatial_renderer_->Release();
+    spatial_renderer_.reset();
+  }
   fl_value_set_string_take(
       result, "glRenderer",
       fl_value_new_string(renderer_->gl_renderer().c_str()));
+  fl_value_set_string_take(result, "spatial", fl_value_new_bool(spatial));
   if (!ready) {
-    const std::string reason = renderer_->error();
     to_flat();
     fail(reason);
     return result;
@@ -320,14 +382,14 @@ FlValue* LinuxProjection::Configure(std::optional<ProjectionSetup> setup,
   }
   const auto projection =
       std::make_shared<const ProjectionSetup>(std::move(setup.value()));
-  int32_t width = 1, height = 1;
-  projection->OutputSize(&width, &height);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     projection_ = projection;
     view_generation_++;
     counters_.gl_renderer = renderer_->gl_renderer();
   }
+  int32_t width = 1, height = 1;
+  OutputSize(&width, &height);
   fl_value_set_string_take(result, "ok", fl_value_new_bool(true));
   fl_value_set_string_take(result, "outputWidth", fl_value_new_int(width));
   fl_value_set_string_take(result, "outputHeight", fl_value_new_int(height));
@@ -338,6 +400,23 @@ void LinuxProjection::SetView(const ProjectionView& view) {
   std::lock_guard<std::mutex> lock(mutex_);
   view_ = view;
   view_generation_++;
+}
+
+bool LinuxProjection::SetViewpoint(float viewpoint) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  // Within the two cameras, as Windows' VideoOutput::SetViewpoint and Dart's
+  // SpatialOutput.setViewpoint: the passes blend the two eyes, they do not
+  // extrapolate beyond them
+  viewpoint_ = std::clamp(viewpoint, 0.0f, 1.0f);
+  view_generation_++;
+  return projection_ != nullptr && projection_->spatial.has_value();
+}
+
+bool LinuxProjection::SetSpatialDebug(bool disparity_map) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  spatial_debug_ = disparity_map;
+  view_generation_++;
+  return projection_ != nullptr && projection_->spatial.has_value();
 }
 
 void LinuxProjection::SetStabilization(
@@ -420,6 +499,57 @@ FlValue* LinuxProjection::Stats(bool probe) {
     view_generation_++;
   }
   return map;
+}
+
+FlValue* LinuxProjection::SpatialStats(bool probe) {
+  FlValue* map = Stats(probe);
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto& counters = counters_;
+  const auto& spatial = counters.spatial;
+  const auto set = [map](const char* key, FlValue* value) {
+    fl_value_set_string_take(map, key, value);
+  };
+  set("spatial", fl_value_new_bool(projection_ != nullptr &&
+                                   projection_->spatial.has_value()));
+  set("stereo", fl_value_new_bool(spatial.stereo));
+  set("quality", fl_value_new_int(spatial.quality));
+  set("renderFps", fl_value_new_float(spatial.render_fps));
+  set("disparityFps", fl_value_new_float(spatial.disparity_fps));
+  set("renderMs", fl_value_new_float(spatial.render_ms));
+  set("disparityWidth", fl_value_new_int(spatial.disparity_width));
+  set("disparityHeight", fl_value_new_int(spatial.disparity_height));
+  set("eyeWidth", fl_value_new_int(spatial.eye_width));
+  set("eyeHeight", fl_value_new_int(spatial.eye_height));
+  set("viewpoint", fl_value_new_float(spatial.viewpoint));
+  set("gpuTimer", fl_value_new_bool(spatial.gpu_timer));
+  set("halfFloatMaps", fl_value_new_bool(spatial.half_float_maps));
+  set("spatialDraws", fl_value_new_int(counters.spatial_draws));
+  set("disparityRuns", fl_value_new_int(counters.disparity_runs));
+  set("settleRuns", fl_value_new_int(counters.settle_runs));
+  set("qualityChanges", fl_value_new_int(counters.quality_changes));
+  set("drawnWidth", fl_value_new_int(counters.drawn_width));
+  set("drawnHeight", fl_value_new_int(counters.drawn_height));
+  set("showDisparity", fl_value_new_bool(spatial_debug_));
+  set("requestedViewpoint", fl_value_new_float(viewpoint_));
+  if (counters.probe_row_ready) {
+    FlValue* pixels = fl_value_new_list();
+    for (const auto pixel : counters.probe_row) {
+      fl_value_append_take(pixels,
+                           fl_value_new_int(static_cast<int64_t>(pixel)));
+    }
+    set("probeRow", pixels);
+    counters.probe_row_ready = false;
+    counters.probe_row.clear();
+  }
+  counters.spatial_draws = 0;
+  counters.disparity_runs = 0;
+  counters.settle_runs = 0;
+  counters.quality_changes = 0;
+  return map;
+}
+
+int64_t LinuxProjection::NextSettleNs() const {
+  return spatial_renderer_ != nullptr ? spatial_renderer_->NextSettleNs() : 0;
 }
 
 void LinuxProjection::KnowTimeOfFrameKept(mpv_handle* handle) {
@@ -510,16 +640,31 @@ bool LinuxProjection::Draw(mpv_render_context* render_context,
   ProjectionView view;
   uint64_t generation = 0;
   bool probe = false;
+  // Immuch360 (patch 21): the Spatial passes draw the output instead of the
+  // view
+  const bool spatial =
+      setup->spatial.has_value() && spatial_renderer_ != nullptr;
+  float viewpoint = 0.5f;
+  bool show_disparity = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     view = view_;
     generation = view_generation_;
     probe = counters_.probe_requested;
+    viewpoint = viewpoint_;
+    show_disparity = spatial_debug_;
   }
-  if (!frame_wanted && generation == drawn_generation_ && !probe) {
+  const auto now_ns = SteadyNs();
+  // A paused video settles its disparity a few more times (SpatialRenderer.kt):
+  // the GLib timer TextureGL arms marks the texture for these draws
+  const bool settle = spatial && spatial_renderer_->SettleDue(now_ns);
+  if (!frame_wanted && generation == drawn_generation_ && !probe && !settle) {
     return false;
   }
   renderer_->set_target_framebuffer(target_framebuffer);
+  if (spatial) {
+    spatial_renderer_->set_target_framebuffer(target_framebuffer);
+  }
   bool drew_frame = false;
   bool drew_flat = false;
   double size_ms = 0.0;
@@ -572,24 +717,63 @@ bool LinuxProjection::Draw(mpv_render_context* render_context,
   float correction[9];
   const bool corrected = CorrectionAt(frame_time_, correction);
   bool drawn = false;
-  if (!drew_flat) {
+  if (!drew_flat && spatial) {
+    // Immuch360 (patch 21): the frame of the intermediate texture through the
+    // disparity and the synthesis; the stabilisation of patch 14 is for raw
+    // 360 videos, not for the stereo pairs these passes take
+    if (renderer_->has_frame()) {
+      SpatialRenderer::Input input;
+      input.frame_texture = renderer_->frame_texture();
+      input.frame_width = renderer_->frame_width();
+      input.frame_height = renderer_->frame_height();
+      input.new_frame = drew_frame;
+      input.viewpoint = viewpoint;
+      input.view = view;
+      input.show_disparity = show_disparity;
+      input.width = width;
+      input.height = height;
+      input.now_ns = now_ns;
+      drawn = spatial_renderer_->Draw(*setup->spatial, input);
+    }
+  } else if (!drew_flat) {
     drawn = renderer_->DrawView(*setup, view, width, height, 0,
                                 corrected ? correction : nullptr);
   }
   const auto view_ms = MillisecondsSince(view_start);
   bool read = false;
   uint32_t pixels[5] = {0, 0, 0, 0, 0};
+  std::vector<uint32_t> row;
   if (drawn && probe) {
     renderer_->ReadProbe(width, height, pixels);
+    if (spatial) {
+      spatial_renderer_->ReadRow(width, height, &row);
+    }
     read = true;
+  }
+  SpatialCounters spatial_counters;
+  if (spatial) {
+    spatial_counters = spatial_renderer_->TakeCounters();
   }
   const auto total_ms = MillisecondsSince(start);
   drawn_generation_ = generation;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     auto& counters = counters_;
+    if (spatial) {
+      counters.spatial = spatial_counters;
+      counters.spatial_draws += spatial_counters.draws;
+      counters.disparity_runs += spatial_counters.disparity_runs;
+      counters.settle_runs += spatial_counters.settle_runs;
+      counters.quality_changes += spatial_counters.quality_changes;
+      counters.drawn_width = width;
+      counters.drawn_height = height;
+      if (read) {
+        counters.probe_row = std::move(row);
+        counters.probe_row_ready = true;
+      }
+    }
     if (drawn) {
-      counters.stabilized += corrected ? 1 : 0;
+      counters.stabilized += corrected && !spatial ? 1 : 0;
       counters.frame_time = frame_time_;
       if (drew_frame) {
         counters.frames++;
@@ -607,6 +791,9 @@ bool LinuxProjection::Draw(mpv_render_context* render_context,
     counters.frame_width = renderer_->frame_width();
     counters.frame_height = renderer_->frame_height();
     counters.error = renderer_->error();
+    if (spatial && !spatial_renderer_->error().empty()) {
+      counters.error = spatial_renderer_->error();
+    }
     if (read) {
       std::copy(pixels, pixels + 5, counters.probe);
       counters.probe_ready = true;
@@ -620,6 +807,11 @@ void LinuxProjection::Release() {
   if (renderer_ != nullptr) {
     renderer_->Release();
     renderer_.reset();
+  }
+  // Immuch360 (patch 21): the Spatial passes too
+  if (spatial_renderer_ != nullptr) {
+    spatial_renderer_->Release();
+    spatial_renderer_.reset();
   }
   drawn_generation_ = 0;
   frame_time_ = -1.0;

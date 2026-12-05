@@ -74,7 +74,8 @@ static FlMethodResponse* media_kit_video_plugin_handle_projection(
     // Two players for one raw file (patch 7) share their textures through
     // ANGLE on Windows; the Linux outputs' contexts share nothing
     result = refusal("two players for one raw file are drawn on Windows only");
-  } else if (g_strcmp0(method, "VideoOutputManager.ProjectionStats") == 0) {
+  } else if (g_strcmp0(method, "VideoOutputManager.ProjectionStats") == 0 ||
+             g_strcmp0(method, "VideoOutputManager.SpatialStats") == 0) {
     FlValue* probe = arguments != NULL &&
                              fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
                          ? fl_value_lookup_string(arguments, "probe")
@@ -82,9 +83,40 @@ static FlMethodResponse* media_kit_video_plugin_handle_projection(
     const gboolean probe_value =
         probe != NULL && fl_value_get_type(probe) == FL_VALUE_TYPE_BOOL &&
         fl_value_get_bool(probe);
-    result = output != NULL
-                 ? video_output_projection_stats(output, probe_value)
-                 : fl_value_new_null();
+    const gboolean spatial =
+        g_strcmp0(method, "VideoOutputManager.SpatialStats") == 0;
+    result = output == NULL ? fl_value_new_null()
+             : spatial      ? video_output_spatial_stats(output, probe_value)
+                            : video_output_projection_stats(output, probe_value);
+  } else if (g_strcmp0(method, "VideoOutputManager.SetSpatial") == 0) {
+    // Immuch360, the Spatial passes on Linux (IMMUCH360-NOTE.md, patch 21):
+    // answered as SetProjection, as on Windows
+    result = output != NULL ? video_output_set_spatial(output, arguments)
+                            : refusal("no video output");
+  } else if (g_strcmp0(method, "VideoOutputManager.SetViewpoint") == 0) {
+    FlValue* value = arguments != NULL &&
+                             fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
+                         ? fl_value_lookup_string(arguments, "viewpoint")
+                         : NULL;
+    double viewpoint = 0.5;
+    if (value != NULL && fl_value_get_type(value) == FL_VALUE_TYPE_FLOAT) {
+      viewpoint = fl_value_get_float(value);
+    } else if (value != NULL && fl_value_get_type(value) == FL_VALUE_TYPE_INT) {
+      viewpoint = static_cast<double>(fl_value_get_int(value));
+    }
+    result = fl_value_new_bool(
+        output != NULL &&
+        video_output_set_viewpoint(output, static_cast<float>(viewpoint)));
+  } else if (g_strcmp0(method, "VideoOutputManager.SetSpatialDebug") == 0) {
+    FlValue* value = arguments != NULL &&
+                             fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
+                         ? fl_value_lookup_string(arguments, "disparityMap")
+                         : NULL;
+    const gboolean disparity_map =
+        value != NULL && fl_value_get_type(value) == FL_VALUE_TYPE_BOOL &&
+        fl_value_get_bool(value);
+    result = fl_value_new_bool(
+        output != NULL && video_output_set_spatial_debug(output, disparity_map));
   } else {
     return FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -198,10 +230,12 @@ static void media_kit_video_plugin_handle_method_call(
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
 
   } else if (g_str_has_prefix(method, "VideoOutputManager.Set") ||
-             g_strcmp0(method, "VideoOutputManager.ProjectionStats") == 0) {
+             g_strcmp0(method, "VideoOutputManager.ProjectionStats") == 0 ||
+             g_strcmp0(method, "VideoOutputManager.SpatialStats") == 0) {
     // Immuch360, renderer C on Linux (IMMUCH360-NOTE.md, patch 19): the calls
-    // of lib/src/projection_output.dart; those of the Spatial passes and of
-    // the headset view are not implemented here
+    // of lib/src/projection_output.dart, and since patch 21 those of the
+    // Spatial passes (lib/src/spatial_output.dart); the headset view's are not
+    // implemented here
     response = media_kit_video_plugin_handle_projection(self, method,
                                                         method_call);
   } else if (g_strcmp0(method, "Utils.EnterNativeFullscreen") == 0) {

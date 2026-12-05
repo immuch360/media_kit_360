@@ -128,4 +128,17 @@ gboolean video_output_set_view(VideoOutput* self, FlValue* arguments);
 FlValue* video_output_set_stabilization(VideoOutput* self, FlValue* arguments);
 FlValue* video_output_projection_stats(VideoOutput* self, gboolean probe);
 
+// Immuch360, the Spatial passes on Linux (IMMUCH360-NOTE.md, patch 21): the
+// calls of lib/src/spatial_output.dart, on the platform thread, as above
+FlValue* video_output_set_spatial(VideoOutput* self, FlValue* arguments);
+gboolean video_output_set_viewpoint(VideoOutput* self, float viewpoint);
+gboolean video_output_set_spatial_debug(VideoOutput* self,
+                                        gboolean disparity_map);
+FlValue* video_output_spatial_stats(VideoOutput* self, gboolean probe);
+
+// Marks the texture again at |at_ns| (steady clock, nanoseconds) on the
+// platform thread, so that the Spatial passes settle a paused picture; called
+// by TextureGL's populate after a draw, with |gl_mutex| held
+void video_output_arm_settle(VideoOutput* self, gint64 at_ns);
+
 #endif  // VIDEO_OUTPUT_H_

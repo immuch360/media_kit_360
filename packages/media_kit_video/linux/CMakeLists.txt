@@ -24,9 +24,11 @@ if(MEDIA_KIT_LIBS_AVAILABLE)
     "mpv_symbols.cc"
     "isolated_egl.cc"
     # Immuch360, renderer C on Linux (IMMUCH360-NOTE.md, patch 19): the pass
-    # Windows draws, from the shared folder, its OpenGL calls through libepoxy
+    # Windows draws, from the shared folder, its OpenGL calls through libepoxy;
+    # and the Spatial passes (patch 21), the same way
     "projection_output.cc"
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/renderer/projection_renderer.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/renderer/spatial_renderer.cc"
   )
 
   apply_standard_settings(${PLUGIN_NAME})

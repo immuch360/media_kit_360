@@ -1,5 +1,6 @@
-/// Immuch360: the calls of the Spatial 2.5D passes drawn by the plugin on Windows (IMMUCH360-NOTE.md, patch 17) and
-/// on macOS (patch 18: the same calls, drawn in Metal from the frame mpv drew).
+/// Immuch360: the calls of the Spatial 2.5D passes drawn by the plugin on Windows (IMMUCH360-NOTE.md, patch 17), on
+/// macOS (patch 18: the same calls, drawn in Metal from the frame mpv drew) and on Linux (patch 21: the passes of
+/// Windows on renderer C of patch 19, in the isolated EGL context, drawn into the texture Flutter shows).
 ///
 /// A stereo video is shown from a viewpoint between its two cameras, which the head of the person in front of the
 /// screen moves (or the mouse, or the arrow keys). mpv draws each frame into renderer C's intermediate texture, as for
