@@ -1,8 +1,8 @@
-// Renderer C of the 360 player (lib/src/sphere/plugin_renderer.dart, DP1 of 9 October 2026): what the plugin is
-// given, without the plugin. The uniforms of the stitch from the rawProjection JSON, against the values
-// RawStitchUniforms.kt computes for the phones; the eye and the part of the sphere of each layout and coverage; the
-// start tier per GPU, from what DXGI says of the GPU in use when it is the one ANGLE draws on (an Intel Arc built into
-// the processor is not a card), else from its name; and the rules for the player: one view per Flutter frame however
+// Renderer C of the 360 player (lib/src/sphere/plugin_renderer.dart, DP1 of 9 October 2026; on macOS in Metal since
+// patch 20): what the plugin is given, without the plugin. The uniforms of the stitch from the rawProjection JSON,
+// against the values RawStitchUniforms.kt computes for the phones; the eye and the part of the sphere of each layout
+// and coverage; the start tier per GPU, from what DXGI says of the GPU in use when it is the one ANGLE draws on (an
+// Intel Arc built into the processor is not a card), else from its name (Metal's on macOS); and the rules for the player: one view per Flutter frame however
 // many events come, never a second view while the plugin has not answered the first, the sharper filter once the view
 // rests, window sizes merged, a tier change at most once a second, mpv's keepaspect set and given back; the
 // stabilisation table sent once, the switch alone afterwards, taken back at the detach.
@@ -297,12 +297,35 @@ void main() {
     expect([for (final kind in ProjectionKind.values) kind.code], [0, 1, 2, 4]);
   });
 
-  test('renderer C on Windows and Linux, two players for one raw file on Windows only (patch 19)', () {
-    expect(PluginRenderer.supported, Platform.isWindows || Platform.isLinux);
+  test('renderer C on Windows, Linux and macOS (patch 20: its 360 view in Metal); the stitches and the stabilisation '
+      'of raw files on Windows and Linux, two players for one raw file on Windows only', () {
+    expect(PluginRenderer.supported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    expect(PluginRenderer.stitchSupported, Platform.isWindows || Platform.isLinux);
+    expect(PluginRenderer.stabilizationSupported, Platform.isWindows || Platform.isLinux);
     expect(PluginRenderer.pairingSupported, Platform.isWindows);
     if (Platform.isMacOS) {
-      expect(PluginRenderer.supported, isFalse);
+      expect(PluginRenderer.supported, isTrue);
+      expect(PluginRenderer.stitchSupported, isFalse);
     }
+  });
+
+  test('Metal names of macOS (patch 20): an Apple chip never at the lowest tier, its Pro, Max and Ultra at full; the '
+      "runner's paravirtual device as an Apple chip; Intel graphics at 2880, a Radeon Pro at full", () {
+    expect(PluginTier.startFor('Metal (Apple M1)'), PluginTier.w4096);
+    expect(PluginTier.startFor('Metal (Apple M4)'), PluginTier.w4096);
+    expect(PluginTier.startFor('Metal (Apple M2 Pro)'), PluginTier.full);
+    expect(PluginTier.startFor('Metal (Apple M3 Max)'), PluginTier.full);
+    expect(PluginTier.startFor('Metal (Apple M1 Ultra)'), PluginTier.full);
+    // GitHub's macOS runners, arm64 and Intel: a virtual machine's device, Apple family 5 on the arm64 one
+    expect(PluginTier.startFor('Metal (Apple Paravirtual device)'), PluginTier.w4096);
+    expect(PluginTier.startFor('Metal (Intel(R) Iris(TM) Plus Graphics)'), PluginTier.w2880);
+    expect(PluginTier.startFor('Metal (Intel(R) UHD Graphics 630)'), PluginTier.w2880);
+    expect(PluginTier.startFor('Metal (AMD Radeon Pro 5500M)'), PluginTier.full);
+    // An adapter the app would describe from Metal's unified memory does not take an Apple chip down
+    expect(
+      PluginTier.startFor('Metal (Apple M2)', adapter: const PluginGpu(name: 'Apple M2', integrated: true)),
+      PluginTier.w4096,
+    );
   });
 
   test('Mesa and Linux driver names: llvmpipe and integrated GPUs at 2880, a Radeon RX or a GeForce at full', () {
@@ -686,6 +709,19 @@ void main() {
         expect(channel.stabilizations.map((call) => call.$2), [true, true]);
       });
 
+      test('the statistics tell the frames copied on their way to the view and how mpv hands them over (patch 20)', () {
+        final stats = ProjectionStats.fromMap({
+          'enabled': true,
+          'frames': 3,
+          'copiedFrames': 1,
+          'frameSource': 'TextureSW',
+          'glRenderer': 'Metal (Apple Paravirtual device)',
+        });
+        expect((stats.copiedFrames, stats.frameSource), (1, 'TextureSW'));
+        final windows = ProjectionStats.fromMap({'enabled': true, 'frames': 3});
+        expect((windows.copiedFrames, windows.frameSource), (0, null));
+      });
+
       test('the statistics tell the frame time and the corrected views', () {
         final stats = ProjectionStats.fromMap({
           'enabled': true,
@@ -698,6 +734,16 @@ void main() {
         final unknown = ProjectionStats.fromMap({'enabled': true, 'frameTime': -1.0});
         expect((unknown.stabilizedFrames, unknown.frameTime, unknown.stabilizing), (0, null, false));
       });
+    });
+
+    testWidgets("the runner's paravirtual Metal device starts above the lowest tier (patch 20)", (tester) async {
+      final plugin = renderer(glRenderer: 'Metal (Apple Paravirtual device)');
+      final attached = await plugin.attach(projection: PluginProjection.equirect(), outputSize: const Size(1600, 900));
+      expect(
+        (attached.ok, attached.tier, attached.glRenderer),
+        (true, PluginTier.w4096, 'Metal (Apple Paravirtual device)'),
+      );
+      expect(channel.named('enable').last.setup!.maxFrameWidth, 4096);
     });
 
     testWidgets('another layout changes the pass only, and detach gives the player back', (tester) async {

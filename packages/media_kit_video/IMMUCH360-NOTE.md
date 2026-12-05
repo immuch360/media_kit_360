@@ -523,3 +523,41 @@ mismatch on a hybrid GPU machine.
    the screenshots: every pixel of the coded clip shows the direction of the view the app printed, and the panorama
    after each turn is the previous screenshot warped by the sphere's rotation, far closer than the best uniform slide.
    Not tried on a graphics card (Intel, AMD or NVIDIA drivers, VA-API frames), nor on a Wayland desktop.
+20. macOS, renderer C's 360 view in Metal (`macos/media_kit_video/Sources/media_kit_video/plugin/spatial/`:
+   `SpatialMetalRenderer.swift`, `SpatialMetalOutput.swift`, `SpatialMetalShaders.swift`; `macos/spatial/
+   SpatialShaders.metal`; `plugin/common/VideoOutput.swift`, `VideoOutputManager.swift`, `MediaKitVideoPlugin.swift`;
+   `macos/test/spatial/main.swift`, `macos/test/typecheck/FlutterMacOS.swift`; `lib/src/sphere/plugin_renderer.dart`,
+   `lib/src/projection_output.dart`; 5 December 2026; Immuch360 desktop parity plan, lot S1). `SetProjection` with
+   kind 0 (an equirectangular frame: a 360 video, one eye of a 3D 360 one, a VR180 eye) configures the player's Metal
+   output of patch 18 for the viewport pass alone: no Spatial pass is made for it (they took about a second to make on
+   a runner's paravirtual device). The viewport takes renderer C's setup as it is: the eye of the frame (`eye`) and
+   the part of the sphere it covers (`crop`, the VR180 half of patch 18 being `[0.25, 0, 0.5, 1]`), black outside a
+   part, wrapping behind the viewer for a whole sphere; and renderer C's filters (`sampleFrame` and `main` of
+   `projection_shaders.h`): Catmull-Rom while the view rests (`SetView`'s `sharp`, now read on macOS), four reads on a
+   rotated grid where the view shrinks the frame (more than 1.25 texels of the eye per pixel at the view's centre,
+   renderer C's `uTexelsPerPixel`), bilinear while the view moves; each read is kept half a texel inside the eye, so a
+   3D frame's other eye never bleeds in, the poles included. The Spatial passes' own viewport of an equirectangular eye
+   gets the same filters. The frame cap is the setup's (8192 wide at the full tier), the output the box Dart gives, an
+   equirectangular view drawn on the exact box. `ProjectionStats` answers in renderer C's shape (frames, redraws,
+   failed, the times, the frame and output sizes, `glRenderer` "Metal (<device>)", the probe's five pixels and the
+   middle row), with `copiedFrames` (frames of mpv copied on their way to the pass: 0 when each was read in place as
+   an IOSurface) and `frameSource` ("TextureHW" or "TextureSW"); with no projection on it answers `enabled` false. The
+   probe's rows are now counted from the top of the view, as renderer C reads them (patch 18 counted from the bottom,
+   which swapped the top and the bottom points; the Spatial passes read the middle row only). The other kinds (the raw
+   stitches, the flat film of the headset view) and two players are answered not ok with "not on this system yet";
+   `SetStabilization` and `SetPartner` too, rather than not implemented. `SetSpatial` with `enabled` false turns the
+   Spatial passes off and leaves a 360 view alone, and the other way round. mpv's pixel buffers of TextureSW and
+   TextureHW set only `kCVPixelBufferMetalCompatibilityKey`, and `CVMetalTextureCache` reads them in place (0 copies
+   in the test), so no IOSurface key was added. In Dart, `PluginRenderer.supported` is true on macOS too; the new
+   `stitchSupported` and `stabilizationSupported` are Windows and Linux; `PluginTier.startFor` reads Metal's names: an
+   Apple chip at `w4096`, its Pro, Max and Ultra at `full`, the paravirtual device of a Mac virtual machine at `w4096`,
+   Intel graphics at `w2880` (and a Radeon Pro by the names of before at `full`); `ProjectionStats` reads the two new
+   fields. Checked in CI on GitHub's macOS runners, arm64 (`macos` job) and Intel (`macos-intel` job), both on an
+   "Apple Paravirtual device": `macos/test/spatial/main.swift` draws frames coded by direction and checks the probe's
+   pixels against a sphere (worst error 0.39 to 0.75 degrees): a 360 frame under five views, every pixel the frame's
+   (none black, the seam wrapped), a VR180 side by side frame (the left eye ahead, black behind, nothing of the right
+   eye), a top and bottom 3D 360 frame (the top eye only, the poles included, sharp and moving); Catmull-Rom draws a
+   steeper edge at rest (59 against 47 a pixel); an 8192 x 4096 frame shrunk into a 640 x 360 view (7.24 texels a
+   pixel) spreads 43 against 85 with the four reads; the buffers of TextureSW and TextureHW are read without a copy,
+   a plain one is copied and counted. Not tried on a Mac with a real GPU: TextureHW (mpv's OpenGL into IOSurfaces,
+   VideoToolbox decoding, `glFinish`) never runs on the runners, which have no OpenGL 3.2 pixel format.

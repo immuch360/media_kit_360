@@ -1,5 +1,5 @@
 /// 360°, VR180 and side by side 3D video for Flutter desktop apps: the Dart side of renderer C, the view drawn on the
-/// GPU by this package's plugin (Windows for now).
+/// GPU by this package's plugin (Windows and Linux; its 360 view on macOS too).
 ///
 /// ```dart
 /// final controller = VideoController(player);

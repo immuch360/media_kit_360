@@ -192,6 +192,8 @@ class ProjectionStats {
     this.stabilizedFrames = 0,
     this.frameTime,
     this.stabilizing = false,
+    this.copiedFrames = 0,
+    this.frameSource,
   });
 
   factory ProjectionStats.fromMap(Map<Object?, Object?> map) {
@@ -233,6 +235,11 @@ class ProjectionStats {
         _ => null,
       },
       stabilizing: map['stabilizing'] == true,
+      copiedFrames: map['copiedFrames'] as int? ?? 0,
+      frameSource: switch (map['frameSource']) {
+        final String source when source.isNotEmpty => source,
+        _ => null,
+      },
     );
   }
 
@@ -290,6 +297,13 @@ class ProjectionStats {
   final int stabilizedFrames;
   final double? frameTime;
   final bool stabilizing;
+
+  /// macOS (IMMUCH360-NOTE.md, patch 20): the frames of mpv copied on their way to the Metal pass since the previous
+  /// call, 0 when each was read in place (an IOSurface); and how mpv hands them over: "TextureHW" (OpenGL into
+  /// IOSurfaces, hardware decoding) or "TextureSW" (its software renderer, a Mac without OpenGL such as a virtual
+  /// machine). 0 and null on Windows and Linux.
+  final int copiedFrames;
+  final String? frameSource;
 }
 
 /// The answer of [ProjectionOutput.setStabilization]

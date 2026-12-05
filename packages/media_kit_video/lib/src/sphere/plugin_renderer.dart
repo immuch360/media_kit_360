@@ -1,5 +1,6 @@
 // Renderer C of the 360 player on Windows and Linux (decision DP1 of Immuch360 Desktop, 9 October 2026; Linux since
-// patch 19 of IMMUCH360-NOTE.md): media_kit_video's plugin draws the view itself. mpv draws each frame, as for a flat video, into an intermediate texture of the
+// patch 19 of IMMUCH360-NOTE.md; its 360 view on macOS in Metal since patch 20): media_kit_video's plugin draws the
+// view itself. mpv draws each frame, as for a flat video, into an intermediate texture of the
 // video's size capped by a tier; one pass of the plugin draws the view from it into the player's texture, the one its
 // VideoController already gives Flutter, so the page keeps the Video widget, the controller and any pool of players.
 // Why not mpv's own renderer with a hook (renderer A): every view change went through glsl-shader-opts, which rebuilds
@@ -129,8 +130,16 @@ enum PluginTier {
   /// shares the system memory, where a name cannot (the integrated GPUs of the Intel Core Ultra call themselves
   /// "Intel(R) Arc(TM) Graphics" or "Intel(R) Arc(TM) 140V GPU", as the dedicated Arc cards do). The names decide
   /// otherwise, an Arc counted as dedicated only with the model number of a card (A770, B580, Pro A60).
+  ///
+  /// macOS (patch 20) names the Metal device, "Metal (Apple M2)": an Apple chip shares its memory with the processor
+  /// but is no small integrated GPU, so it starts at [w4096], its Pro, Max and Ultra at [full]; the paravirtual device
+  /// of a Mac virtual machine (GitHub's runners) is an Apple chip's, at [w4096]. Intel graphics of the Intel Macs
+  /// start at [w2880], their Radeon Pro cards at [full] by the names below. No adapter decides for a Metal device.
   static PluginTier startFor(String? glRenderer, {PluginGpu? adapter}) {
     final name = (glRenderer ?? '').toLowerCase();
+    if (name.startsWith('metal (apple ')) {
+      return RegExp(r'\b(pro|max|ultra)\b').hasMatch(name) ? PluginTier.full : PluginTier.w4096;
+    }
     if (adapter != null && !adapter.software && _sameGpu(adapter, name)) {
       return adapter.integrated ? PluginTier.w2880 : PluginTier.full;
     }
@@ -512,13 +521,21 @@ class PluginRenderer {
   }
 
   /// Where renderer C exists: this package's plugin draws it on Windows and on Linux (patch 19 of IMMUCH360-NOTE.md:
-  /// the same pass, in the OpenGL ES 3.0 context of the Linux plugin). Elsewhere (macOS) [attach] answers not ok, and
-  /// the video plays flat; on Linux too when the plugin renders in software (no EGL, no OpenGL ES 3.0).
-  static bool get supported => !kIsWeb && (Platform.isWindows || Platform.isLinux);
+  /// the same pass, in the OpenGL ES 3.0 context of the Linux plugin), and its 360 view on macOS (patch 20: the
+  /// equirectangular projection, drawn in Metal; see [stitchSupported]). On Linux [attach] answers not ok when the
+  /// plugin renders in software (no EGL, no OpenGL ES 3.0), and the video plays flat.
+  static bool get supported => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
   /// Where two players may draw one raw file ([setPartner], patch 7): Windows only, where the players' ANGLE contexts
   /// share their textures. On Linux a raw file of two streams is stacked in one player instead.
   static bool get pairingSupported => !kIsWeb && Platform.isWindows;
+
+  /// Where renderer C stitches raw 360 files ([PluginProjection.raw]: fisheye and EAC pairs): Windows and Linux. On
+  /// macOS a raw projection is answered not ok ("not on this system yet"), and the raw file plays as recorded.
+  static bool get stitchSupported => !kIsWeb && (Platform.isWindows || Platform.isLinux);
+
+  /// Where renderer C stabilises a raw 360 video with its camera's motion ([setStabilization]): where it stitches
+  static bool get stabilizationSupported => stitchSupported;
 
   /// The default cap of the output's height, in lines: the render height cap of Immuch360's flat player
   /// ([VideoController.maxOutputHeight] there)
