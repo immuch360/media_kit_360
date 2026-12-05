@@ -49,6 +49,8 @@ public class VideoOutput: NSObject {
   private var spatialObject: AnyObject?
   private var reportedSize: CGSize = CGSize.zero
   private var redrawQueued = false
+  // Immuch360 (IMMUCH360-NOTE.md, patch 20): how mpv hands its frames over, for the stats of the Metal output
+  private var frameSource = "TextureSW"
 
   init(
     handle: Int64,
@@ -124,8 +126,10 @@ public class VideoOutput: NSObject {
 
     if let hardwareTexture = hardwareTexture {
       hardware = hardwareTexture
+      frameSource = "TextureHW"
       texture = SafeResizableTexture(hardwareTexture)
     } else {
+      frameSource = "TextureSW"
       texture = SafeResizableTexture(
         TextureSW(
           handle: handle,
@@ -249,21 +253,57 @@ public class VideoOutput: NSObject {
       return ["ok": false, "reason": "macOS 10.15 or later is needed for Metal"]
     }
     if !enabled {
-      let wasOn = spatialOutput != nil
-      setSpatialObject(nil)
-      hardware?.finishBeforeRead = false
-      flutterTexture.setSpatial(nil)
-      if wasOn {
-        // The frame at the video's size again, and Flutter told its size
-        currentSize = .zero
-        reportedSize = .zero
-        _updateCallback()
+      // The Spatial passes off; renderer C's 360 view, which SetProjection turns off, is left as it is
+      if let spatial = spatialOutput, !spatial.setup.projection {
+        _disableMetal()
       }
       return ["ok": true]
     }
-    let setup = SpatialMetalOutput.Setup.from(arguments)
+    return _enableMetal(SpatialMetalOutput.Setup.from(arguments), viewpoint: viewpoint)
+  }
+
+  /// Renderer C's 360 view on macOS (IMMUCH360-NOTE.md, patch 20): the arguments of VideoOutputManager.SetProjection;
+  /// kind 0 (an equirectangular frame) is drawn by the viewport pass of the Metal output, the other kinds are answered
+  /// not ok with their reason (and a projection that was on goes off, as on Windows: the player draws flat). The
+  /// answer is ProjectionResult's, with the device's name in glRenderer.
+  public func setProjection(_ arguments: [String: Any], completion: @escaping ([String: Any]) -> Void) {
+    worker.enqueue { [weak self] in
+      guard let that = self else {
+        completion(["ok": false, "reason": "no video output"])
+        return
+      }
+      completion(that._setProjection(arguments))
+    }
+  }
+
+  private func _setProjection(_ arguments: [String: Any]) -> [String: Any] {
+    let enabled = (arguments["enabled"] as? NSNumber)?.boolValue ?? false
+    guard #available(macOS 10.15, *) else {
+      return ["ok": false, "reason": "macOS 10.15 or later is needed for Metal"]
+    }
+    let projectionOn = spatialOutput?.setup.projection ?? false
+    if !enabled {
+      if projectionOn {
+        _disableMetal()
+      }
+      return ["ok": true]
+    }
+    let (setup, reason) = SpatialMetalOutput.Setup.projection(from: arguments)
+    guard let setup else {
+      if projectionOn {
+        _disableMetal()
+      }
+      return ["ok": false, "reason": reason ?? "not on this system yet"]
+    }
+    return _enableMetal(setup, viewpoint: nil)
+  }
+
+  /// The Metal output on with [setup]: the one on changes its setup when it draws the same thing (Spatial passes, or
+  /// renderer C's view), else a new one replaces it
+  @available(macOS 10.15, *)
+  private func _enableMetal(_ setup: SpatialMetalOutput.Setup, viewpoint: Float?) -> [String: Any] {
     var reason = ""
-    if let existing = spatialOutput {
+    if let existing = spatialOutput, existing.setup.projection == setup.projection {
       existing.apply(setup)
       if let viewpoint {
         existing.setViewpoint(viewpoint)
@@ -274,6 +314,7 @@ public class VideoOutput: NSObject {
         return ["ok": false, "reason": why]
       }
       reason = why
+      made.frameSource = frameSource
       setSpatialObject(made)
       hardware?.finishBeforeRead = true
       // The frame at the size the passes ask for
@@ -289,11 +330,22 @@ public class VideoOutput: NSObject {
       "glRenderer": "Metal (\(spatial.renderer.deviceName))",
       "outputWidth": Int(output.width),
       "outputHeight": Int(output.height),
+      "frameSource": frameSource,
     ]
     if !reason.isEmpty {
       answer["reason"] = reason
     }
     return answer
+  }
+
+  /// The Metal output off: the frame of mpv at the video's size again, and Flutter told its size
+  private func _disableMetal() {
+    setSpatialObject(nil)
+    hardware?.finishBeforeRead = false
+    flutterTexture.setSpatial(nil)
+    currentSize = .zero
+    reportedSize = .zero
+    _updateCallback()
   }
 
   private func setSpatialObject(_ object: AnyObject?) {
@@ -311,12 +363,26 @@ public class VideoOutput: NSObject {
     return true
   }
 
-  /// The view of an equirectangular video, as ProjectionOutput.setView gives it
-  public func setView(yaw: Float, pitch: Float, fov: Float) -> Bool {
+  /// The view of an equirectangular video, as ProjectionOutput.setView gives it; [sharp] while it rests
+  public func setView(yaw: Float, pitch: Float, fov: Float, sharp: Bool = true) -> Bool {
     guard #available(macOS 10.15, *), let spatial = spatialOutput else { return false }
-    spatial.setView(yaw: yaw, pitch: pitch, fov: fov)
+    spatial.setView(yaw: yaw, pitch: pitch, fov: fov, sharp: sharp)
     queueRedraw()
     return true
+  }
+
+  /// The map of ProjectionStats while renderer C's 360 view is on (renderer C's shape, with the frames copied and the
+  /// way mpv hands them over), else that it is off
+  public func projectionStats(probe: Bool) -> [String: Any]? {
+    guard #available(macOS 10.15, *), let spatial = spatialOutput, spatial.setup.projection else {
+      return ["enabled": false]
+    }
+    if probe {
+      // The pixels come with the next draw
+      defer { queueRedraw() }
+      return spatial.stats(probe: true)
+    }
+    return spatial.stats(probe: false)
   }
 
   public func setSpatialDebug(_ disparityMap: Bool) -> Bool {
@@ -328,7 +394,7 @@ public class VideoOutput: NSObject {
 
   /// The map of SpatialStats; with the passes off, only that they are off, as on Windows
   public func spatialStats(probe: Bool) -> [String: Any]? {
-    guard #available(macOS 10.15, *), let spatial = spatialOutput else {
+    guard #available(macOS 10.15, *), let spatial = spatialOutput, !spatial.setup.projection else {
       return ["enabled": false, "spatial": false]
     }
     if probe {

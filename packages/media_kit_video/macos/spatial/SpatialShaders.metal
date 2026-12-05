@@ -12,6 +12,11 @@ using namespace metal;
 // map in right image coordinates, which tells where the right eye sees what the left eye cannot.
 //
 // Disparity textures are rg16Float: r is the disparity, g its validity (0 unreliable, 1 reliable).
+//
+// Immuch360 (IMMUCH360-NOTE.md of media_kit_video, patch 20): the viewport pass also draws the 360 view of renderer C
+// on macOS, alone (a 360 video, one eye of a 3D 360 one, a VR180 eye): the part of the sphere an eye covers is a
+// rectangle of the sphere's frame (crop), and the pass filters as renderer C does (Catmull-Rom while the view rests,
+// four reads when it shrinks the frame). The iOS player's source this file came from has neither.
 
 // Block matching: a 7x7 window, a search of 24 pixels of the map on both sides, 8x8 pixels per threadgroup
 #define SPATIAL_RADIUS 3
@@ -25,8 +30,12 @@ using namespace metal;
 struct SpatialViewportUniforms {
   float4x4 rotation;  // camera space to world, the camera looks towards -z with +y up
   float4 rect;        // the eye in the frame, in texture coordinates: origin xy, size zw
-  float4 lens;        // x: tangent of half the horizontal field of view, y: of half the vertical one
-  float4 sphere;      // x: longitude span of the eye, in radians: 2 pi for a full sphere, pi for a half one (VR180)
+  float4 lens;        // x: tangent of half the horizontal field of view, y: of half the vertical one; z: 1 while the
+                      // view rests (the sharper filter), 0 while it moves; w: texels of the frame per pixel of the view
+                      // at its centre (Immuch360, the 360 view of renderer C, IMMUCH360-NOTE.md patch 20)
+  float4 crop;        // the part of the sphere the eye covers, in fractions of the equirectangular frame of the whole
+                      // sphere (u 0.5 ahead, v 0 up): (0, 0, 1, 1) for 360 degrees, (0.25, 0, 0.5, 1) for VR180
+  float4 output;      // xy: the size of the view in pixels
 };
 
 // Same layout as SpatialSynthesisUniforms in SpatialRenderer.swift
@@ -79,27 +88,79 @@ fragment half4 spatialPassthroughFragment(SpatialQuadOut in [[stage_in]],
   return half4(spatialSampleEye(frame, rect, in.uv).rgb, 1.0h);
 }
 
-// The view of a 360 degree eye through a pinhole camera: screen pixel, then direction, then equirectangular
-// coordinates. Longitude 0 is the middle of the eye, growing to the right; the top row is the zenith. The eye of a
-// half sphere (VR180) spans the longitudes from -pi/2 to pi/2 only: it does not wrap, and behind it is black.
-fragment half4 spatialViewportFragment(SpatialQuadOut in [[stage_in]],
-                                       texture2d<half> frame [[texture(0)]],
-                                       constant SpatialViewportUniforms &uniforms [[buffer(0)]]) {
-  float2 ndc = in.uv * 2.0 - 1.0;
+// Catmull-Rom over the 4 x 4 texels around [position] (texture coordinates), in nine bilinear reads, the weights of
+// the two middle texels of each axis folded into one read: renderer C's catmullRomOf (common/renderer/
+// projection_shaders.h), each read kept half a texel inside the eye's rectangle as spatialSampleEye keeps its own
+static inline float3 spatialCatmullRom(texture2d<half> frame, float4 rect, float2 position) {
+  float2 size = float2(float(frame.get_width()), float(frame.get_height()));
+  float2 inset = 0.5 / size;
+  float2 low = rect.xy + inset;
+  float2 high = rect.xy + rect.zw - inset;
+  float2 texel = position * size;
+  float2 centre1 = floor(texel - 0.5) + 0.5;
+  float2 f = texel - centre1;
+  float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  float2 w3 = f * f * (-0.5 + 0.5 * f);
+  float2 w12 = w1 + w2;
+  float2 t0 = clamp((centre1 - 1.0) / size, low, high);
+  float2 t3 = clamp((centre1 + 2.0) / size, low, high);
+  float2 t12 = clamp((centre1 + w2 / w12) / size, low, high);
+  float3 c = float3(frame.sample(spatialLinear, float2(t0.x, t0.y)).rgb) * w0.x * w0.y;
+  c += float3(frame.sample(spatialLinear, float2(t12.x, t0.y)).rgb) * w12.x * w0.y;
+  c += float3(frame.sample(spatialLinear, float2(t3.x, t0.y)).rgb) * w3.x * w0.y;
+  c += float3(frame.sample(spatialLinear, float2(t0.x, t12.y)).rgb) * w0.x * w12.y;
+  c += float3(frame.sample(spatialLinear, float2(t12.x, t12.y)).rgb) * w12.x * w12.y;
+  c += float3(frame.sample(spatialLinear, float2(t3.x, t12.y)).rgb) * w3.x * w12.y;
+  c += float3(frame.sample(spatialLinear, float2(t0.x, t3.y)).rgb) * w0.x * w3.y;
+  c += float3(frame.sample(spatialLinear, float2(t12.x, t3.y)).rgb) * w12.x * w3.y;
+  c += float3(frame.sample(spatialLinear, float2(t3.x, t3.y)).rgb) * w3.x * w3.y;
+  return saturate(c);
+}
+
+// The colour a pixel of the view at [uv] (0 to 1 across the view, origin at the top left) shows: screen pixel, then
+// direction, then equirectangular coordinates. Longitude 0 is the middle of the sphere's frame, growing to the right;
+// the top row is the zenith. The eye covers the part [crop] of the sphere: a full sphere wraps around behind the
+// viewer, outside a part (VR180: the longitudes from -pi/2 to pi/2) is black. While the view rests and does not shrink
+// the frame, Catmull-Rom (renderer C's sampleFrame); else bilinear.
+static inline float3 spatialViewColor(texture2d<half> frame, constant SpatialViewportUniforms &uniforms, float2 uv) {
+  float2 ndc = uv * 2.0 - 1.0;
   float3 ray = normalize(float3(ndc.x * uniforms.lens.x, -ndc.y * uniforms.lens.y, -1.0));
   float3 direction = (uniforms.rotation * float4(ray, 0.0)).xyz;
   float longitude = atan2(direction.x, -direction.z);
   float latitude = asin(clamp(direction.y, -1.0, 1.0));
-  float longitudeSpan = max(uniforms.sphere.x, 0.01);
-  float u = 0.5 + longitude / longitudeSpan;
-  if (longitudeSpan > 1.5 * M_PI_F) {
-    // A full sphere wraps around behind the viewer
-    u = fract(u);
-  } else if (u < 0.0 || u > 1.0) {
-    return half4(0.0h, 0.0h, 0.0h, 1.0h);
+  float2 sphere = float2(0.5 + longitude / (2.0 * M_PI_F), 0.5 - latitude / M_PI_F);
+  float2 local = (sphere - uniforms.crop.xy) / max(uniforms.crop.zw, float2(1.0e-4));
+  if (uniforms.crop.z > 0.999) {
+    local.x = fract(local.x);
   }
-  float2 equirect = float2(u, 0.5 - latitude / M_PI_F);
-  return half4(spatialSampleEye(frame, uniforms.rect, equirect).rgb, 1.0h);
+  if (local.x < 0.0 || local.x > 1.0 || local.y < 0.0 || local.y > 1.0) {
+    return float3(0.0);
+  }
+  if (uniforms.lens.z > 0.5 && uniforms.lens.w < 1.25) {
+    return spatialCatmullRom(frame, uniforms.rect, uniforms.rect.xy + local * uniforms.rect.zw);
+  }
+  return float3(spatialSampleEye(frame, uniforms.rect, local).rgb);
+}
+
+// The view of a 360 degree eye through a pinhole camera (spatialViewColor). While the view rests and shrinks the frame
+// (more than 1.25 texels a pixel), four reads on a rotated grid inside the pixel, against the shimmer of a
+// minification without mipmaps: renderer C's main (common/renderer/projection_shaders.h)
+fragment half4 spatialViewportFragment(SpatialQuadOut in [[stage_in]],
+                                       texture2d<half> frame [[texture(0)]],
+                                       constant SpatialViewportUniforms &uniforms [[buffer(0)]]) {
+  float3 colour;
+  if (uniforms.lens.z > 0.5 && uniforms.lens.w >= 1.25) {
+    float2 pixel = 1.0 / max(uniforms.output.xy, float2(1.0));
+    colour = 0.25 * (spatialViewColor(frame, uniforms, in.uv + pixel * float2(-0.125, -0.375)) +
+                     spatialViewColor(frame, uniforms, in.uv + pixel * float2(0.375, -0.125)) +
+                     spatialViewColor(frame, uniforms, in.uv + pixel * float2(0.125, 0.375)) +
+                     spatialViewColor(frame, uniforms, in.uv + pixel * float2(-0.375, 0.125)));
+  } else {
+    colour = spatialViewColor(frame, uniforms, in.uv);
+  }
+  return half4(half3(colour), 1.0h);
 }
 
 // The in between view. For an output pixel xV at viewpoint p, the left eye pixel is xL = xV + p * d, d being the

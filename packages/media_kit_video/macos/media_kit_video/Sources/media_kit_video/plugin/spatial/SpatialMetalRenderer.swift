@@ -6,6 +6,8 @@
 // pixel buffer Flutter shows. Every frame: the eyes are cut from the frame (for an equirectangular video, the view of
 // each eye is drawn first, at the output's shape), the disparity map is refreshed every [SpatialMetalQuality.interval]
 // frames, then the synthesis draws the view, letterboxed. When a pass cannot be made, the left eye is drawn as it is.
+// Immuch360, patch 20: renderer C's 360 view on macOS is the viewport pass alone on the eye a projection names, over the
+// part of the sphere it covers, made without the Spatial passes (make(device:projectionOnly:)).
 // No FlutterMacOS here: the test of the passes (macos/test/spatial) builds this file with swiftc alone.
 
 import CoreGraphics
@@ -65,7 +67,8 @@ private struct SpatialViewportUniforms {
   var rotation: simd_float4x4
   var rect: SIMD4<Float>
   var lens: SIMD4<Float>
-  var sphere: SIMD4<Float>
+  var crop: SIMD4<Float>
+  var output: SIMD4<Float>
 }
 
 private struct SpatialSynthesisUniforms {
@@ -152,12 +155,6 @@ final class SpatialMetalRenderer {
       if equirect != oldValue { resetHistory() }
     }
   }
-  /// Each eye of an equirectangular video covers the front half of the sphere (VR180), black behind
-  var halfSphere = false {
-    didSet {
-      if halfSphere != oldValue { resetHistory() }
-    }
-  }
   /// 0 is the left camera, 0.5 the middle, 1 the right camera
   var viewpoint: Float = 0.5
   /// The view of an equirectangular video as renderer C takes it (ProjectionOutput.setView): the yaw in degrees,
@@ -169,9 +166,13 @@ final class SpatialMetalRenderer {
   /// ([SpatialMetalLayout.none]), in texture coordinates (origin xy, size zw): the whole frame for a 360 video, one
   /// half for one eye of a 3D one
   var eye = SpatialMetalRenderer.wholeFrame
-  /// The part of the sphere that eye covers, in fractions of the equirectangular frame of the whole sphere (u 0.5
-  /// ahead, v 0 up): [wholeFrame] for 360 degrees, [halfSphereCrop] for VR180
-  var crop = SpatialMetalRenderer.wholeFrame
+  /// The part of the sphere each eye of an equirectangular video covers, in fractions of the equirectangular frame of
+  /// the whole sphere (u 0.5 ahead, v 0 up): [wholeFrame] for 360 degrees, [halfSphereCrop] for VR180 (black behind)
+  var crop = SpatialMetalRenderer.wholeFrame {
+    didSet {
+      if crop != oldValue { resetHistory() }
+    }
+  }
   /// The view rests: the sharper filter (Catmull-Rom, or four reads where the view shrinks the frame); false while
   /// it moves (bilinear), as renderer C's uSharp
   var sharp = true
@@ -285,11 +286,24 @@ final class SpatialMetalRenderer {
     guard let passthrough = render("spatialPassthroughFragment") else {
       return (nil, "Metal: " + problems.joined(separator: "; "))
     }
+    let viewport = render("spatialViewportFragment")
+    if projectionOnly {
+      // Renderer C's 360 view (patch 20) draws the viewport alone: the Spatial passes, which took a second to make on
+      // a runner's paravirtual device, are not made
+      guard viewport != nil else {
+        return (nil, "Metal: " + problems.joined(separator: "; "))
+      }
+      let renderer = SpatialMetalRenderer(
+        device: device, commandQueue: commandQueue, passthrough: passthrough, viewport: viewport, synthesis: nil,
+        disparityView: nil, gray: nil, disparity: nil, consistency: nil, blur: nil, temporal: nil, error: "",
+        pipelineNames: made)
+      return (renderer, "")
+    }
     let renderer = SpatialMetalRenderer(
       device: device,
       commandQueue: commandQueue,
       passthrough: passthrough,
-      viewport: render("spatialViewportFragment"),
+      viewport: viewport,
       synthesis: render("spatialSynthesisFragment"),
       disparityView: render("spatialDisparityFragment"),
       gray: compute("spatialGrayDownsample"),
@@ -436,10 +450,21 @@ final class SpatialMetalRenderer {
       commandBuffer.waitUntilCompleted()
       return false
     }
-    encoder.setViewport(Self.letterbox(contentAspect: contentAspect, width: target.width, height: target.height))
+    // An equirectangular video fills the output: the exact box, not a letterbox of its own shape, whose rounding could
+    // leave the last row undrawn
+    let viewport =
+      equirect && viewportPipeline != nil
+      ? MTLViewport(
+        originX: 0, originY: 0, width: Double(target.width), height: Double(target.height), znear: 0, zfar: 1)
+      : Self.letterbox(contentAspect: contentAspect, width: target.width, height: target.height)
+    encoder.setViewport(viewport)
 
     if monoViewport, let viewportPipeline {
-      var uniforms = viewportUniforms(rect: eyes.left, aspect: targetAspect)
+      // The eye a mono view shows: the one renderer C's setup names ([eye]) when the frame is one picture, else the
+      // left eye of a stereo layout whose passes are missing
+      let rect = layout == .none ? eye : eyes.left
+      var uniforms = viewportUniforms(
+        rect: rect, frameWidth: source.width, width: Float(viewport.width), height: Float(viewport.height))
       encoder.setRenderPipelineState(viewportPipeline)
       encoder.setFragmentTexture(source, index: 0)
       encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SpatialViewportUniforms>.stride, index: 0)
@@ -603,7 +628,8 @@ final class SpatialMetalRenderer {
     pass.colorAttachments[0].loadAction = .dontCare
     pass.colorAttachments[0].storeAction = .store
     guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-    var uniforms = viewportUniforms(rect: rect, aspect: Float(target.width) / Float(max(target.height, 1)))
+    var uniforms = viewportUniforms(
+      rect: rect, frameWidth: source.width, width: Float(target.width), height: Float(max(target.height, 1)))
     encoder.setRenderPipelineState(viewportPipeline)
     encoder.setFragmentTexture(source, index: 0)
     encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SpatialViewportUniforms>.stride, index: 0)
@@ -611,18 +637,23 @@ final class SpatialMetalRenderer {
     encoder.endEncoding()
   }
 
-  /// The vertical field of view [fovDegrees] spans the height of the output, as in renderer C
-  private func viewportUniforms(rect: SIMD4<Float>, aspect: Float) -> SpatialViewportUniforms {
+  /// The vertical field of view [fovDegrees] spans the height of the view ([width] x [height] pixels), as in renderer
+  /// C; the filter follows renderer C's too: [sharp], and the texels of the eye per pixel of the view at its centre
+  private func viewportUniforms(rect: SIMD4<Float>, frameWidth: Int, width: Float, height: Float)
+    -> SpatialViewportUniforms
+  {
     let fov = min(max(fovDegrees, 1), 170)
     let vertical = tan(fov * Float.pi / 360)
-    let horizontal = vertical * max(aspect, 0.01)
-    // The eye of a half sphere spans half the longitudes of a full one
-    let longitudeSpan: Float = halfSphere ? Float.pi : 2 * Float.pi
+    let horizontal = vertical * max(width / max(height, 1), 0.01)
+    let texels = Self.texelsPerPixel(
+      frameWidth: frameWidth, eye: rect, crop: crop, fovDegrees: fov, outputHeight: Int(height.rounded()))
+    texelsPerPixel = texels
     return SpatialViewportUniforms(
       rotation: simd_float4x4(cameraOrientation()),
       rect: rect,
-      lens: SIMD4<Float>(horizontal, vertical, 0, 0),
-      sphere: SIMD4<Float>(longitudeSpan, 0, 0, 0)
+      lens: SIMD4<Float>(horizontal, vertical, sharp ? 1 : 0, texels),
+      crop: crop,
+      output: SIMD4<Float>(width, height, 0, 0)
     )
   }
 

@@ -1,8 +1,10 @@
-// Immuch360 (IMMUCH360-NOTE.md, patch 18): the Spatial 2.5D passes of one player on macOS.
+// Immuch360 (IMMUCH360-NOTE.md, patches 18 and 20): the Spatial 2.5D passes of one player on macOS, or renderer C's
+// 360 view (a setup made by Setup.projection(from:) from SetProjection's arguments: the viewport pass alone).
 //
 // mpv draws each frame at the frame size chosen here (the video's shape, capped as the setup asks) into the pixel
 // buffers of TextureHW (OpenGL) or TextureSW (software); this object reads the newest one as a Metal texture
-// (CVMetalTextureCache: the buffers are IOSurfaces, so no copy) and draws the view at the viewpoint into one of its
+// (CVMetalTextureCache: the buffers are IOSurfaces, so no copy; a buffer that is none is copied, and the stats count
+// it in copiedFrames) and draws the view at the viewpoint into one of its
 // own three pixel buffers, which Flutter then shows. A redraw (a new viewpoint, the view of a 360 video, the
 // disparity map shown) draws the frame kept again, without mpv. The viewpoint, the view and the debug switch are set
 // from the platform thread and read at the next draw on the worker thread of the video output; everything else runs
@@ -180,7 +182,7 @@ final class SpatialMetalOutput {
   /// A new setup of the same passes (the layout, the projection, the tier, the box): nothing of mpv changes
   func apply(_ newSetup: Setup) {
     if newSetup.layout != setup.layout || newSetup.equirect != setup.equirect
-      || newSetup.halfSphere != setup.halfSphere
+      || newSetup.halfSphere != setup.halfSphere || newSetup.eye != setup.eye || newSetup.crop != setup.crop
     {
       settled = false
     }
@@ -190,7 +192,6 @@ final class SpatialMetalOutput {
     setup = newSetup
     renderer.layout = newSetup.layout
     renderer.equirect = newSetup.equirect
-    renderer.halfSphere = newSetup.halfSphere
     renderer.eye = newSetup.eye
     renderer.crop = newSetup.projection
       ? newSetup.crop
@@ -427,7 +428,9 @@ final class SpatialMetalOutput {
     return status == kCVReturnSuccess ? buffer : nil
   }
 
-  /// Five pixels at renderer C's places (its rows count from the bottom) and the middle row, as 0xAABBGGRR
+  /// Five pixels at renderer C's places and the middle row, as 0xAABBGGRR. Renderer C reads its rows with
+  /// glReadPixels from the first row of its output, which is the top of the view (patch 20: the rows of patch 18 were
+  /// counted from the bottom, which swapped the top and the bottom points)
   static func readProbe(_ buffer: CVPixelBuffer) -> ([UInt32], [UInt32]) {
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -436,8 +439,8 @@ final class SpatialMetalOutput {
     let stride = CVPixelBufferGetBytesPerRow(buffer)
     guard width > 0, height > 0, let base = CVPixelBufferGetBaseAddress(buffer) else { return ([], []) }
     let bytes = base.assumingMemoryBound(to: UInt8.self)
-    func pixel(_ x: Int, _ glY: Int) -> UInt32 {
-      let row = min(max(height - 1 - glY, 0), height - 1)
+    func pixel(_ x: Int, _ y: Int) -> UInt32 {
+      let row = min(max(y, 0), height - 1)
       let column = min(max(x, 0), width - 1)
       let at = bytes + row * stride + column * 4
       // BGRA in memory

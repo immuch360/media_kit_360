@@ -61,8 +61,26 @@ public class VideoOutputManager: NSObject {
     return self.videoOutputs[handle]?.setViewpoint(viewpoint) ?? false
   }
 
-  public func setView(handle: Int64, yaw: Float, pitch: Float, fov: Float) -> Bool {
-    return self.videoOutputs[handle]?.setView(yaw: yaw, pitch: pitch, fov: fov) ?? false
+  public func setView(handle: Int64, yaw: Float, pitch: Float, fov: Float, sharp: Bool) -> Bool {
+    return self.videoOutputs[handle]?.setView(yaw: yaw, pitch: pitch, fov: fov, sharp: sharp) ?? false
+  }
+
+  // Immuch360 (IMMUCH360-NOTE.md, patch 20): renderer C's 360 view of a player, drawn in Metal
+
+  public func setProjection(
+    handle: Int64,
+    arguments: [String: Any],
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    guard let videoOutput = self.videoOutputs[handle] else {
+      completion(["ok": false, "reason": "no video output"])
+      return
+    }
+    videoOutput.setProjection(arguments, completion: completion)
+  }
+
+  public func projectionStats(handle: Int64, probe: Bool) -> [String: Any]? {
+    return self.videoOutputs[handle]?.projectionStats(probe: probe)
   }
 
   public func setSpatialDebug(handle: Int64, disparityMap: Bool) -> Bool {

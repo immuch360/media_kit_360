@@ -74,8 +74,24 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
           handle: MediaKitVideoPlugin.handleOf(args),
           yaw: MediaKitVideoPlugin.floatOf(args["yaw"], 0),
           pitch: MediaKitVideoPlugin.floatOf(args["pitch"], 0),
-          fov: MediaKitVideoPlugin.floatOf(args["fov"], 90)
+          fov: MediaKitVideoPlugin.floatOf(args["fov"], 90),
+          sharp: (args["sharp"] as? NSNumber)?.boolValue ?? true
         ))
+    // Immuch360 (IMMUCH360-NOTE.md, patch 20): renderer C's 360 view, in Metal; the stabilisation and two players for
+    // one raw file are not on macOS yet, and are answered not ok rather than not implemented
+    case "VideoOutputManager.SetProjection":
+      handleSetProjectionMethodCall(call.arguments, result)
+    case "VideoOutputManager.ProjectionStats":
+      let args = call.arguments as? [String: Any] ?? [:]
+      result(
+        videoOutputManager.projectionStats(
+          handle: MediaKitVideoPlugin.handleOf(args),
+          probe: (args["probe"] as? NSNumber)?.boolValue ?? false
+        ))
+    case "VideoOutputManager.SetStabilization":
+      result(["ok": false, "reason": "not on this system yet: the stabilisation of raw videos"])
+    case "VideoOutputManager.SetPartner":
+      result(["ok": false, "reason": "not on this system yet: two players for one raw file"])
     case "VideoOutputManager.SetSpatialDebug":
       let args = call.arguments as? [String: Any] ?? [:]
       result(
@@ -166,6 +182,35 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
         }
       }
     )
+  }
+
+  private func handleSetProjectionMethodCall(
+    _ arguments: Any?,
+    _ result: @escaping FlutterResult
+  ) {
+    let args = MediaKitVideoPlugin.unpackLists(arguments as? [String: Any] ?? [:])
+    videoOutputManager.setProjection(
+      handle: MediaKitVideoPlugin.handleOf(args),
+      arguments: args,
+      completion: { answer in
+        DispatchQueue.main.async {
+          result(answer)
+        }
+      }
+    )
+  }
+
+  /// The Float64Lists of SetProjection (eye, crop, streamsEnabled) as [Double]: the Metal output's setup reads no
+  /// Flutter type, so that its test builds without Flutter
+  private static func unpackLists(_ args: [String: Any]) -> [String: Any] {
+    var plain = args
+    for (key, value) in args {
+      guard let typed = value as? FlutterStandardTypedData else { continue }
+      let data = typed.data
+      guard data.count % MemoryLayout<Double>.size == 0 else { continue }
+      plain[key] = data.withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
+    }
+    return plain
   }
 
   private func handleSetSizeMethodCall(

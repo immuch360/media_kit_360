@@ -387,6 +387,21 @@ func fill(_ buffer: CVPixelBuffer, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8)
   }
 }
 
+/// The rows of [buffer] holding a pixel [off] says is wrong, and the first such pixel, for the messages
+func offRows(_ buffer: CVPixelBuffer, _ off: ((Int, Int, Int)) -> Bool) -> String {
+  let all = pixels(buffer)
+  var rows: [Int] = []
+  var first = ""
+  for y in 0..<all.height {
+    for x in 0..<all.width where off(all.rgb[y * all.width + x]) {
+      if first.isEmpty { first = "first at (\(x), \(y)): \(all.rgb[y * all.width + x])" }
+      rows.append(y)
+      break
+    }
+  }
+  return rows.isEmpty ? "" : "rows \(rows.prefix(8))\(rows.count > 8 ? "..." : "") of \(all.height), \(first)"
+}
+
 /// Every pixel of a BGRA buffer as (r, g, b), row by row
 func pixels(_ buffer: CVPixelBuffer) -> (width: Int, height: Int, rgb: [(Int, Int, Int)]) {
   CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -594,7 +609,9 @@ if let mono = projectionOutput(full360) {
     if let buffer = drawn.buffer {
       let all = pixels(buffer)
       let off = all.rgb.filter { abs($0.2 - 128) > 3 }.count
-      check(off == 0, "360, view (\(yaw), \(pitch), \(fov)): every pixel shows the sphere, none black (\(off) off)")
+      check(
+        off == 0,
+        "360, view (\(yaw), \(pitch), \(fov)): every pixel shows the sphere, none black (\(off) off\(off == 0 ? "" : ": " + offRows(buffer) { abs($0.2 - 128) > 3 }))")
     }
   }
   let stats = mono.stats(probe: false)
@@ -635,7 +652,9 @@ if let topBottom = projectionOutput(projectionArguments(eye: [0, 0, 1, 0.5])) {
       checkProbe("3D 360 top and bottom, view (\(yaw), \(pitch), \(fov)), sharp \(sharp)", drawn, yaw: yaw, pitch: pitch, fov: fov)
       if let buffer = drawn.buffer {
         let off = pixels(buffer).rgb.filter { abs($0.2 - 128) > 3 }.count
-        check(off == 0, "3D 360, view (\(yaw), \(pitch), \(fov)), sharp \(sharp): the top eye only, the poles included (\(off) off)")
+        check(
+          off == 0,
+          "3D 360, view (\(yaw), \(pitch), \(fov)), sharp \(sharp): the top eye only, the poles included (\(off) off\(off == 0 ? "" : ": " + offRows(buffer) { abs($0.2 - 128) > 3 }))")
       }
     }
   }
