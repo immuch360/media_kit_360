@@ -19,14 +19,23 @@
 // the settling are those of SpatialRenderer.kt, measured here as there.
 //
 // Everything here runs on the one worker thread of |VideoOutputManager|, with
-// the context of the player's |ANGLESurfaceManager| current.
+// the context of the player's |ANGLESurfaceManager| current. On Linux
+// (patch 21) it runs on Flutter's raster thread, in TextureGL's populate, with
+// the output's isolated context current, as renderer C does there (patch 19),
+// and draws into the FBO of the texture Flutter shows: that context has no
+// surface, so no default framebuffer to draw into.
+//
+// The headers: those of ANGLE on Windows; with PROJECTION_RENDERER_EPOXY, the
+// Linux plugin's, libepoxy's, through projection_renderer.h (patch 21).
 
 #ifndef SPATIAL_RENDERER_H_
 #define SPATIAL_RENDERER_H_
 
+#ifndef PROJECTION_RENDERER_EPOXY
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#endif
 
 #include <array>
 #include <cstdint>
@@ -73,7 +82,8 @@ class SpatialRenderer {
     ProjectionView view;
     // The disparity map instead of the synthesis (troubleshooting)
     bool show_disparity = false;
-    // The output: the bound surface (FBO 0) at this size
+    // The output: the bound surface (FBO 0), or the target framebuffer set
+    // (Linux, patch 21), at this size
     int32_t width = 1;
     int32_t height = 1;
     // Steady clock, nanoseconds
@@ -105,8 +115,9 @@ class SpatialRenderer {
                          int32_t* width,
                          int32_t* height);
 
-  // Draws the view into the bound surface (FBO 0) at the size of |input|, then
-  // leaves the OpenGL state at the defaults mpv expects (render_gl.h). False
+  // Draws the view into the bound surface (FBO 0), or the target framebuffer
+  // set, at the size of |input|, then leaves the OpenGL state at the defaults
+  // mpv expects (render_gl.h), FBO 0 bound. False
   // when nothing could be drawn (no frame, or no program).
   bool Draw(const SpatialSetup& setup, const Input& input);
 
@@ -120,6 +131,15 @@ class SpatialRenderer {
 
   // The middle row of the output just drawn, as 0xAABBGGRR from left to right.
   void ReadRow(int32_t width, int32_t height, std::vector<uint32_t>* row);
+
+  // Immuch360, Linux (patch 21): the framebuffer the output is drawn into and
+  // the probe reads, 0 (the bound surface, Windows' pbuffer) unless set, as
+  // ProjectionRenderer::set_target_framebuffer (patch 19). The Linux plugin's
+  // context has no surface: the passes draw into the FBO of the texture
+  // Flutter shows.
+  void set_target_framebuffer(GLuint framebuffer) {
+    target_framebuffer_ = framebuffer;
+  }
 
   // The counters, the counts since the last call set back to 0.
   SpatialCounters TakeCounters();
@@ -234,6 +254,9 @@ class SpatialRenderer {
   bool prepared_ = false;
   bool programs_ready_ = false;
   std::string error_;
+  // The output's framebuffer: 0 on Windows, the FBO of Flutter's texture on
+  // Linux (patch 21)
+  GLuint target_framebuffer_ = 0;
   GLuint vertex_array_ = 0;
   // The flat eye reads the intermediate texture with clamped edges, where
   // renderer C repeats them for the seam of a 360 frame

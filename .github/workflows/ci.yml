@@ -2,7 +2,8 @@ name: CI
 
 # The packages analysed and tested, the example app built for Windows and Linux on GitHub's hosted runners, the passes
 # of renderer C compiled by the ANGLE of the Windows build, the isolated EGL context of the Linux plugin checked on a
-# virtual screen, the 360 view of renderer C on Linux played, turned and checked on a virtual screen (patch 19), and
+# virtual screen, the 360 view of renderer C on Linux played, turned and checked on a virtual screen (patch 19), the
+# Spatial passes on Linux drawn as the plugin builds them and played in the example on a virtual screen (patch 21), and
 # the Spatial passes of macOS run on a Mac runner's Metal device. Flutter 3.47.2, the version of the Immuch360 app.
 
 on:
@@ -151,7 +152,7 @@ jobs:
 
       # Renderer C's shared files (patch 16) compiled for Linux against Mesa's EGL and OpenGL ES 3 headers, every
       # warning an error, with g++ and clang: the Linux plugin builds projection_renderer.cc through libepoxy since
-      # patch 19 (the Build step above), spatial_renderer.cc not yet
+      # patch 19 and spatial_renderer.cc since patch 21 (the Build step above), Windows with ANGLE's headers
       - name: Renderer C compiles on Linux
         working-directory: packages/media_kit_video/common/renderer
         run: |
@@ -185,6 +186,39 @@ jobs:
             test/projection_renderer_test.cc ../common/renderer/projection_renderer.cc \
             $(pkg-config --cflags --libs epoxy) -o "$RUNNER_TEMP/projection_renderer_test"
           "$RUNNER_TEMP/projection_renderer_test"
+
+      # The Spatial passes as the Linux plugin builds them (patch 21: PROJECTION_RENDERER_EPOXY), in an OpenGL ES 3.0
+      # context without a surface on llvmpipe, drawn into the FBO of a texture as TextureGL's: a side by side pair of
+      # random dots gives the left eye at p = 0 and the right eye at p = 1, a top and bottom 3D 360 frame gives renderer
+      # C's view of each eye, a VR180 eye is black behind, the probe reads that FBO (linux/test/spatial_renderer_test.cc)
+      - name: The Spatial passes as the Linux plugin builds them
+        working-directory: packages/media_kit_video/linux
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          EGL_PLATFORM: surfaceless
+        run: |
+          for compiler in g++ clang++; do
+            "$compiler" -std=c++17 -Wall -Wextra -Werror -DPROJECTION_RENDERER_EPOXY -I../common/renderer \
+              test/spatial_renderer_test.cc ../common/renderer/spatial_renderer.cc \
+              ../common/renderer/projection_renderer.cc $(pkg-config --cflags --libs epoxy) \
+              -o "$RUNNER_TEMP/spatial_renderer_test_$compiler"
+          done
+          "$RUNNER_TEMP/spatial_renderer_test_g++"
+
+      # The Spatial passes in the Linux build (patch 21): the example, built as a debug app by flutter test, plays a
+      # side by side clip through SetSpatial on a virtual screen with Mesa's software renderer; its views at p = 0, 1
+      # and 0.5, the settling of the paused frame, the disparity map and a VR180 eye are read through SpatialStats and
+      # its probe (example/integration_test/spatial_passes_test.dart)
+      - name: The Spatial passes in the example on a virtual screen
+        working-directory: example
+        timeout-minutes: 20
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            flutter test integration_test/spatial_passes_test.dart -d linux --reporter expanded
 
       # The 360 view in the Linux build (patch 19): the example plays a clip coded by direction and a CC0 panorama
       # clip on a virtual screen with Mesa's software renderer, the view is turned by the arrow keys (15 degrees a

@@ -464,9 +464,10 @@ void SpatialRenderer::BindTexture(int unit, GLuint texture) {
 }
 
 // Binds the output, clears it to black and returns with the viewport on the
-// output rectangle
+// output rectangle. The output is the bound surface (FBO 0) on Windows, the FBO
+// of Flutter's texture on Linux (patch 21)
 void SpatialRenderer::BeginScreen() {
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, target_framebuffer_);
   glViewport(0, 0, view_width_, view_height_);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
@@ -1080,9 +1081,10 @@ void SpatialRenderer::ReadRow(int32_t width,
                               int32_t height,
                               std::vector<uint32_t>* row) {
   row->assign(static_cast<size_t>(std::max(1, width)), 0u);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, target_framebuffer_);
   glReadPixels(0, height / 2, std::max(1, width), 1, GL_RGBA,
                GL_UNSIGNED_BYTE, row->data());
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 // Timing and adaptive quality

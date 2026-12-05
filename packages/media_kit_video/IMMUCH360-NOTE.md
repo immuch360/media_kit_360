@@ -523,3 +523,38 @@ mismatch on a hybrid GPU machine.
    the screenshots: every pixel of the coded clip shows the direction of the view the app printed, and the panorama
    after each turn is the previous screenshot warped by the sphere's rotation, far closer than the best uniform slide.
    Not tried on a graphics card (Intel, AMD or NVIDIA drivers, VA-API frames), nor on a Wayland desktop.
+
+21. Linux, the Spatial 2.5D passes (`common/renderer/spatial_renderer.{h,cc}`, `linux/projection_output.cc`,
+   `linux/include/media_kit_video/projection_output.h`, `linux/video_output.cc`, its header, `linux/texture_gl.cc`,
+   `linux/media_kit_video_plugin.cc`, `linux/CMakeLists.txt`, `linux/test/spatial_renderer_test.cc`,
+   `example/integration_test/spatial_passes_test.dart`, `lib/src/spatial_output.dart`, `lib/src/projection_output.dart`,
+   5 December 2026; lot T1 of Immuch360's desktop parity plan. Numbered 21: 20 is the macOS sphere of lot S1 of the same
+   plan, built beside it). The passes of patch 17 run on Linux, on renderer C of patch 19. `spatial_renderer.h` takes
+   its headers from `projection_renderer.h` under `PROJECTION_RENDERER_EPOXY` (libepoxy, as the rest of the Linux
+   plugin), and the shared `spatial_renderer.cc` is built into the Linux plugin. It gets a target framebuffer
+   (`set_target_framebuffer`, as renderer C got in patch 19; 0 on Windows, so Windows does not change): the output, and
+   the middle row the probe reads, go to the FBO of the texture `TextureGL` hands to Flutter, since the isolated
+   context has no surface and so no framebuffer 0 to draw into. A video output answers
+   `VideoOutputManager.SetSpatial`, `SetViewpoint`, `SetSpatialDebug` and `SpatialStats` with the arguments and the
+   answers of Windows (`LinuxProjection::SpatialSetupOf` is Windows' `ToSpatialSetup`): a Spatial setup compiles every
+   pass at once on the platform thread, a refusal is the setup's with the shader's log, and the player is flat again.
+   The draws follow the Linux model of patch 19: a call keeps what it asks and marks the texture, and `TextureGL`'s
+   populate draws on Flutter's raster thread under `gl_mutex`, mpv's new frame into the intermediate texture, then the
+   passes into the texture's FBO. A flat stereo output takes the shape of one eye inside the box Dart gives
+   (`SpatialRenderer::OutputSize` from mpv's `video-out-params`, as Windows' `OutputSizeOf`), so the texture's size
+   follows it. The settling runs of a paused picture are asked for by a GLib timer (`g_timeout_add`, in place of
+   Windows' `PairTimer`): after each draw, populate asks the passes when they want to draw again and arms one timer,
+   which marks the texture on the platform thread; the dispose removes it. Nothing else changed in the passes: the
+   CPU timing where `GL_EXT_disjoint_timer_query` is missing and the RGBA8 maps where the driver renders no half float
+   were already there. The viewpoint stays within the two cameras (`SetViewpoint` clamps it to 0 to 1, as Windows,
+   macOS and Dart do): above 100 % of the app's strength setting a 3D video moves as far as its two eyes, it does not
+   extrapolate. Checked in the Linux job of the CI: `linux/test/spatial_renderer_test.cc` builds the passes as the
+   plugin does, on Mesa's llvmpipe in an ES 3.0 context without a surface: every program links, an ES 2.0 context is
+   refused, a side by side pair of random dots with a nearer square gives the left eye at p = 0 and the right eye at
+   p = 1 pixel for pixel in the square's band, the square moved half way at 0.5, the disparity map shows it nearer,
+   the probe's row is the target's, a paused picture settles then asks for nothing, a top and bottom 3D 360 frame gives
+   renderer C's view of the top eye at p = 0 and of the bottom eye at p = 1, a VR180 eye is black behind, and the
+   default framebuffer is bound again after each draw; then `example/integration_test/spatial_passes_test.dart`, the
+   app's test of the passes in a built app, plays a side by side clip in the example built for Linux on Xvfb, through
+   `SetSpatial`, and checks the views at p = 0, 1 and 0.5 on the middle row, the settling of the paused frame, the
+   disparity map and a VR180 eye. Not tried on NVIDIA's EGL, nor on a Wayland desktop, by the CI.

@@ -1,6 +1,6 @@
 /// Immuch360: the calls of renderer C, the 360 projection drawn by the plugin on Windows (IMMUCH360-NOTE.md, patch 6)
-/// and on Linux (patch 19; there [ProjectionOutput.setPartner] is refused, and the Spatial and headset calls are not
-/// implemented).
+/// and on Linux (patch 19; there [ProjectionOutput.setPartner] is refused, and the headset calls are not implemented;
+/// the Spatial calls are, since patch 21).
 ///
 /// mpv draws each frame of the player into an intermediate texture at the video's size, capped by the tier asked
 /// here; one pass of the plugin draws the view from it into the player's texture, the one its [VideoController]

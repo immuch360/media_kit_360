@@ -16,6 +16,8 @@
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
 #include <epoxy/glx.h>
+
+#include <chrono>
 #include <gdk/gdkwayland.h>
 #include <gdk/gdkx.h>
 
@@ -45,6 +47,13 @@ struct _VideoOutput {
   EGLint client_version;
   LinuxProjection* projection;
   GMutex gl_mutex;
+  // Immuch360, the Spatial passes (patch 21): the GLib timer that marks the
+  // texture when they want to settle a paused picture, armed from the raster
+  // thread, fired and removed on the platform thread. Behind |settle_mutex|;
+  // |settle_closed| once the output is disposed.
+  GMutex settle_mutex;
+  guint settle_source;
+  gboolean settle_closed;
 };
 
 G_DEFINE_TYPE(VideoOutput, video_output, G_TYPE_OBJECT)
@@ -52,6 +61,16 @@ G_DEFINE_TYPE(VideoOutput, video_output, G_TYPE_OBJECT)
 static void video_output_dispose(GObject* object) {
   VideoOutput* self = VIDEO_OUTPUT(object);
   self->destroyed = TRUE;
+
+  // Immuch360 (patch 21): no settling draw after this; the timer fires on this
+  // thread, so it is not running now
+  g_mutex_lock(&self->settle_mutex);
+  self->settle_closed = TRUE;
+  if (self->settle_source != 0) {
+    g_source_remove(self->settle_source);
+    self->settle_source = 0;
+  }
+  g_mutex_unlock(&self->settle_mutex);
   
   // Make sure that no more callbacks are invoked from mpv.
   if (self->render_context) {
@@ -117,6 +136,7 @@ static void video_output_dispose(GObject* object) {
   self->projection = NULL;
   g_mutex_clear(&self->mutex);
   g_mutex_clear(&self->gl_mutex);
+  g_mutex_clear(&self->settle_mutex);
   G_OBJECT_CLASS(video_output_parent_class)->dispose(object);
 }
 
@@ -144,6 +164,9 @@ static void video_output_init(VideoOutput* self) {
   self->client_version = 0;
   self->projection = NULL;
   g_mutex_init(&self->gl_mutex);
+  g_mutex_init(&self->settle_mutex);
+  self->settle_source = 0;
+  self->settle_closed = FALSE;
 }
 
 // Immuch360 (media_kit #1404): since Flutter 3.38 the engine's EGL context is
@@ -644,8 +667,11 @@ static FlValue* video_output_refusal(const gchar* reason) {
   return result;
 }
 
-FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
-  std::optional<ProjectionSetup> setup = LinuxProjection::SetupOf(arguments);
+// SetProjection and SetSpatial (patch 21): renderer C on or off with |setup|,
+// configured with the isolated context current, then the texture marked
+static FlValue* video_output_configure(VideoOutput* self,
+                                       std::optional<ProjectionSetup> setup,
+                                       const float* viewpoint) {
   if (self->texture_gl == NULL || self->render_context == NULL ||
       self->egl_context == EGL_NO_CONTEXT) {
     // mpv's software render API: no OpenGL context to draw the view in
@@ -662,7 +688,10 @@ FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
       fl_value_set_string_take(result, "ok", fl_value_new_bool(true));
       return result;
     }
-    self->projection = new LinuxProjection();
+    self->projection = new LinuxProjection(self->handle);
+  }
+  if (viewpoint != NULL) {
+    self->projection->SetViewpoint(*viewpoint);
   }
   FlValue* result = NULL;
   g_mutex_lock(&self->gl_mutex);
@@ -684,6 +713,105 @@ FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
   // at once, a paused video too
   video_output_request_draw(self);
   return result;
+}
+
+FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
+  return video_output_configure(self, LinuxProjection::SetupOf(arguments),
+                                NULL);
+}
+
+// Immuch360, the Spatial passes on Linux (IMMUCH360-NOTE.md, patch 21): the
+// calls of lib/src/spatial_output.dart, answered as on Windows
+
+FlValue* video_output_set_spatial(VideoOutput* self, FlValue* arguments) {
+  std::optional<ProjectionSetup> setup =
+      LinuxProjection::SpatialSetupOf(arguments);
+  FlValue* given = fl_value_lookup_string(arguments, "viewpoint");
+  float viewpoint = 0.5f;
+  const bool has_viewpoint =
+      setup.has_value() && given != NULL &&
+      (fl_value_get_type(given) == FL_VALUE_TYPE_FLOAT ||
+       fl_value_get_type(given) == FL_VALUE_TYPE_INT);
+  if (has_viewpoint) {
+    viewpoint = fl_value_get_type(given) == FL_VALUE_TYPE_FLOAT
+                    ? static_cast<float>(fl_value_get_float(given))
+                    : static_cast<float>(fl_value_get_int(given));
+  }
+  return video_output_configure(self, std::move(setup),
+                                has_viewpoint ? &viewpoint : NULL);
+}
+
+gboolean video_output_set_viewpoint(VideoOutput* self, float viewpoint) {
+  if (self->texture_gl == NULL) {
+    return self->texture_sw != NULL;
+  }
+  if (self->projection == NULL) {
+    self->projection = new LinuxProjection(self->handle);
+  }
+  if (self->projection->SetViewpoint(viewpoint)) {
+    video_output_request_draw(self);
+  }
+  return TRUE;
+}
+
+gboolean video_output_set_spatial_debug(VideoOutput* self,
+                                        gboolean disparity_map) {
+  if (self->texture_gl == NULL) {
+    return self->texture_sw != NULL;
+  }
+  if (self->projection == NULL) {
+    self->projection = new LinuxProjection(self->handle);
+  }
+  if (self->projection->SetSpatialDebug(disparity_map)) {
+    video_output_request_draw(self);
+  }
+  return TRUE;
+}
+
+FlValue* video_output_spatial_stats(VideoOutput* self, gboolean probe) {
+  if (self->projection == NULL) {
+    FlValue* map = fl_value_new_map();
+    fl_value_set_string_take(map, "enabled", fl_value_new_bool(false));
+    fl_value_set_string_take(map, "spatial", fl_value_new_bool(false));
+    return map;
+  }
+  FlValue* map = self->projection->SpatialStats(probe);
+  if (probe) {
+    video_output_request_draw(self);
+  }
+  return map;
+}
+
+static gboolean video_output_settle_fired(gpointer data) {
+  VideoOutput* self = (VideoOutput*)data;
+  g_mutex_lock(&self->settle_mutex);
+  self->settle_source = 0;
+  const gboolean closed = self->settle_closed;
+  g_mutex_unlock(&self->settle_mutex);
+  if (!closed) {
+    video_output_request_draw(self);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+void video_output_arm_settle(VideoOutput* self, gint64 at_ns) {
+  if (at_ns <= 0) {
+    return;
+  }
+  g_mutex_lock(&self->settle_mutex);
+  // One timer at a time: the passes ask for a later time after each draw, so a
+  // timer already armed fires first, its draw arms the next one
+  if (!self->settle_closed && self->settle_source == 0) {
+    const gint64 now_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    const gint64 delay_ms =
+        CLAMP((at_ns - now_ns + 999999) / 1000000, 1, 1000);
+    self->settle_source = g_timeout_add(static_cast<guint>(delay_ms),
+                                        video_output_settle_fired, self);
+  }
+  g_mutex_unlock(&self->settle_mutex);
 }
 
 gboolean video_output_set_view(VideoOutput* self, FlValue* arguments) {
@@ -717,7 +845,7 @@ FlValue* video_output_set_stabilization(VideoOutput* self, FlValue* arguments) {
     return video_output_refusal("software rendering");
   }
   if (self->projection == NULL) {
-    self->projection = new LinuxProjection();
+    self->projection = new LinuxProjection(self->handle);
   }
   self->projection->SetStabilization(enabled, table);
   video_output_request_draw(self);
