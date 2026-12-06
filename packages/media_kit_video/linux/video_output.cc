@@ -724,7 +724,13 @@ FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
 FlValue* video_output_set_spatial(VideoOutput* self, FlValue* arguments) {
   std::optional<ProjectionSetup> setup =
       LinuxProjection::SpatialSetupOf(arguments);
-  FlValue* given = fl_value_lookup_string(arguments, "viewpoint");
+  // Patch 22 (the T1 audit): the arguments read as a map only once they are
+  // one, as the other handlers do (the plugin finds no output for anything
+  // else, so this is a guard, not a path a call takes)
+  FlValue* given = arguments != NULL &&
+                           fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
+                       ? fl_value_lookup_string(arguments, "viewpoint")
+                       : NULL;
   float viewpoint = 0.5f;
   const bool has_viewpoint =
       setup.has_value() && given != NULL &&
