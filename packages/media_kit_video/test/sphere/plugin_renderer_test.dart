@@ -722,6 +722,15 @@ void main() {
         expect((windows.copiedFrames, windows.frameSource), (0, null));
       });
 
+      test('mpv\'s software render API is told apart: Linux and macOS say TextureSW (patch 22)', () {
+        ProjectionStats of(String? source) =>
+            ProjectionStats.fromMap({'enabled': false, if (source != null) 'frameSource': source});
+        expect(of('TextureSW').softwareFrames, isTrue, reason: 'Linux or macOS, mpv\'s software path');
+        expect(of('TextureGL').softwareFrames, isFalse, reason: 'Linux, mpv\'s OpenGL renderer');
+        expect(of('TextureHW').softwareFrames, isFalse, reason: 'macOS, OpenGL into IOSurfaces');
+        expect(of(null).softwareFrames, isFalse, reason: 'Windows tells nothing: ANGLE draws');
+      });
+
       test('the statistics tell the frame time and the corrected views', () {
         final stats = ProjectionStats.fromMap({
           'enabled': true,
