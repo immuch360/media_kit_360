@@ -852,13 +852,28 @@ FlValue* video_output_set_stabilization(VideoOutput* self, FlValue* arguments) {
   return result;
 }
 
+// Immuch360 (patch 22): how mpv hands this output its frames, in the words of
+// the macOS plugin (patch 20): "TextureGL" for mpv's OpenGL renderer in the
+// isolated context, "TextureSW" for its software render API (no usable EGL
+// context, or hardware acceleration off), which draws at most
+// SW_RENDERING_MAX_WIDTH x SW_RENDERING_MAX_HEIGHT and runs none of mpv's
+// scalers: the app's sharper picture can do nothing there and says so
+static void video_output_add_frame_source(VideoOutput* self, FlValue* map) {
+  fl_value_set_string_take(
+      map, "frameSource",
+      fl_value_new_string(self->texture_gl != NULL ? "TextureGL"
+                                                   : "TextureSW"));
+}
+
 FlValue* video_output_projection_stats(VideoOutput* self, gboolean probe) {
   if (self->projection == NULL) {
     FlValue* map = fl_value_new_map();
     fl_value_set_string_take(map, "enabled", fl_value_new_bool(false));
+    video_output_add_frame_source(self, map);
     return map;
   }
   FlValue* map = self->projection->Stats(probe);
+  video_output_add_frame_source(self, map);
   if (probe) {
     video_output_request_draw(self);
   }
