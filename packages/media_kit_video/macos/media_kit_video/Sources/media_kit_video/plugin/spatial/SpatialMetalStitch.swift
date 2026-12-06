@@ -20,7 +20,7 @@ struct SpatialMetalStitchUniforms {
   // kFragmentStreams
   /// x uTracks, yz uEnabled, w uSecondTexture (two players for one raw file: Windows only, always 0 here)
   var streams = SIMD4<Float>(1, 1, 1, 0)
-  /// x uStabilize (the stabilisation of patch 14: not on macOS yet, always 0 here)
+  /// x uStabilize (the stabilisation of patch 14, on macOS since patch 23: 1 while the frame drawn is corrected)
   var stabilize = SIMD4<Float>(0, 0, 0, 0)
   var uCorrection = matrix_identity_float3x3
   // kFragmentFisheye

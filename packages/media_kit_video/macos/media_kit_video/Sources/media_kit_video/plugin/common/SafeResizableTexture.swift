@@ -37,6 +37,12 @@ public class SafeResizableTexture:
     return child.copyPixelBuffer()
   }
 
+  public func nextFrameTargetTime() -> Int64 {
+    return locked {
+      return child.nextFrameTargetTime()
+    }
+  }
+
   private func locked<T>(do block: () -> T) -> T {
     lock.lock()
     defer {

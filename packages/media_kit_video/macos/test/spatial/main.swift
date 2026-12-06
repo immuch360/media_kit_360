@@ -42,6 +42,10 @@
 // - two tracks read through uTracks give the picture of the same lenses as regions of one frame; one lens or one EAC
 //   track decoded leaves the rest black; the stats and texels per pixel of a stitch;
 // - the widest texture side of the device, two 5.7K streams stacked (11,520 wide) stitched, a wider frame capped.
+// Immuch360, patch 23, the stabilisation of the stitches (SetStabilization): two fixtures turned by a correction
+// compared with renderer C's pictures like the others; a turn of 90 degrees shows the plain view 90 degrees aside; the
+// correction follows the frame's time and the switch; the stats count the stabilised views, none for an
+// equirectangular video.
 // Built with plugin/common/TextureSWContext.swift and plugin/gl/OpenGLHelpers.swift too (see the CI step).
 // Exits with 1 when a check failed.
 
@@ -807,6 +811,8 @@ struct StitchFixture {
   var frameWidth = 0
   var frameHeight = 0
   var uniforms: [String: [Double]] = [:]
+  /// Patch 23: the correction of a stabilised frame (w, x, y, z), empty for none
+  var correction: [Double] = []
 }
 
 /// The views and fixtures of common/renderer/test/stitch_fixtures.txt (test/sphere/stitch_fixtures_test.dart writes it)
@@ -833,6 +839,8 @@ func readStitchFixtures(_ path: String) -> ([StitchView], [StitchFixture]) {
       fixtures[fixtures.count - 1].frameHeight = Int(words[2]) ?? 0
     case "uniform" where words.count >= 3:
       fixtures[fixtures.count - 1].uniforms[words[1]] = words[2...].map { Double($0) ?? .nan }
+    case "correction" where words.count == 5:
+      fixtures[fixtures.count - 1].correction = words[1...].map { Double($0) ?? .nan }
     default: break
     }
   }
@@ -916,6 +924,23 @@ func compare(_ a: [UInt8], _ b: [UInt8], far: Int = 24) -> (mean: Double, farSha
   return (Double(sum) / Double(a.count), Double(farPixels) / Double(a.count / 3), worst)
 }
 
+/// The stabilisation of a player on, with a table of one frame at time 0 whose correction is [quaternion], and the frame
+/// kept at time-pos 0 (as a paused frame drawn before the table came)
+func stabilizationAtZero(_ quaternion: [Double]) -> SpatialMetalStabilization {
+  let stabilization = SpatialMetalStabilization()
+  let (change, reason) = StabilizationChange.of([
+    "enabled": NSNumber(value: true), "table": NSNumber(value: true), "timesUs": [0], "corrections": quaternion,
+  ])
+  check(change?.table != nil, "the table of a correction \(quaternion): \(reason ?? "taken")")
+  if let change {
+    stabilization.apply(change)
+  }
+  stabilization.frameKept(
+    StabilizationReads(
+      timePos: { 0 }, containerFps: { nil }, targetTime: { 0 }, now: { 0 }, speed: { nil }))
+  return stabilization
+}
+
 /// The Metal pictures of [fixture] at [views], drawn as the plugin draws a stitch: SetProjection's setup, then a view
 /// and a frame of mpv in an IOSurface pixel buffer; nil for a view not drawn
 func drawStitch(_ fixture: StitchFixture, _ views: [StitchView], frame: CVPixelBuffer? = nil) -> [String: [UInt8]] {
@@ -937,6 +962,11 @@ func drawStitch(_ fixture: StitchFixture, _ views: [StitchView], frame: CVPixelB
         return drawn
       }
       made.frameSource = "test"
+      // Patch 23: a fixture turned by a stabilisation correction, as the video output gives it: a table of that one
+      // frame, on, and the frame kept at time 0
+      if !fixture.correction.isEmpty {
+        made.stabilization = stabilizationAtZero(fixture.correction)
+      }
       outputs[box] = made
     }
     let output = outputs[box]!
@@ -1155,6 +1185,108 @@ if let x3 = stitchFixtures.first(where: { $0.name == "x3-mei-sbs" }) {
   } else {
     check(false, "the wide stitch is set up: \(reason ?? "no output")")
   }
+}
+
+// MARK: - Immuch360, patch 23: the stabilisation of the stitches
+
+// 22. A stitch turned by the correction of its frame (SetStabilization's table, the frame's time): the uCorrection of
+// renderer C, K^T of the frame's correction, so the output direction v samples the stitch at K^T v. The fixtures with a
+// correction were drawn above and compared with renderer C's pictures of llvmpipe (both harnesses turn them). Here: a
+// correction of 90 degrees about the view's y axis shows at each yaw what the stitch without it shows 90 degrees to the
+// left (the view right is the plain view ahead, behind is the plain right), an oblique one changes the picture; the
+// stats count the views drawn with a correction, none for the switch off or for an equirectangular video; and the
+// correction follows the time of the frame mpv draws.
+if let turned = metalPictures["x3-mei-sbs-turned"], let plain = metalPictures["x3-mei-sbs"] {
+  for (turnedView, plainView) in [("right", "ahead"), ("behind", "right")] {
+    guard let a = turned[turnedView], let b = plain[plainView] else {
+      check(false, "x3-mei-sbs-turned \(turnedView): drawn")
+      continue
+    }
+    let (mean, farShare, worst) = compare(a, b)
+    check(
+      mean <= 1.5 && farShare <= 0.005,
+      String(
+        format: "turned 90 degrees by its correction, the view %@ is the plain view %@: mean %.3f, far %.3f %% (worst %d)",
+        turnedView, plainView, mean, 100 * farShare, worst))
+  }
+  if let a = turned["ahead"], let b = plain["ahead"] {
+    let (mean, _, _) = compare(a, b)
+    check(mean > 10, String(format: "the correction turns the picture: the view ahead turned against plain, mean %.1f", mean))
+  }
+} else {
+  check(false, "the fixtures x3-mei-sbs and x3-mei-sbs-turned drawn")
+}
+if let tilted = metalPictures["gopro-max-eac-stacked-tilted"]?["ahead"],
+  let plain = metalPictures["gopro-max-eac-stacked"]?["ahead"]
+{
+  let (mean, _, _) = compare(tilted, plain)
+  check(mean > 5, String(format: "an oblique correction of 25 degrees changes the EAC stitch ahead: mean %.1f", mean))
+} else {
+  check(false, "the fixtures gopro-max-eac-stacked and gopro-max-eac-stacked-tilted drawn")
+}
+if let x3 = stitchFixtures.first(where: { $0.name == "x3-mei-sbs" }),
+  let plainAhead = metalPictures["x3-mei-sbs"]?["ahead"], let plainRight = metalPictures["x3-mei-sbs"]?["right"],
+  let setup = SpatialMetalOutput.Setup.projection(from: stitchArguments(x3, width: 480, height: 270)).setup,
+  let output = SpatialMetalOutput.make(setup: setup, viewpoint: nil).0
+{
+  output.frameSource = "test"
+  let frame = patternFrame(x3.frameWidth, x3.frameHeight)
+  // A table of two frames: none at 0, 90 degrees about y at 1 s; the frame kept at time-pos 0
+  let half = (0.5).squareRoot()
+  let (change, reason) = StabilizationChange.of([
+    "enabled": NSNumber(value: true), "table": NSNumber(value: true), "timesUs": [0, 1_000_000],
+    "corrections": [1, 0, 0, 0, half, 0, half, 0],
+  ])
+  check(change?.table?.count == 2, "a table of two frames: \(reason ?? "taken")")
+  let stabilization = SpatialMetalStabilization()
+  if let change {
+    stabilization.apply(change)
+  }
+  output.stabilization = stabilization
+  var timePos = 0.0
+  let reads = StabilizationReads(
+    timePos: { timePos }, containerFps: { 30 }, targetTime: { 0 }, now: { 0 }, speed: { 1 })
+  stabilization.frameKept(reads)
+  var drawn = drawView(output, frame, yaw: 90, pitch: 0, fov: 90)
+  var picture = drawn.buffer.map(rgbBytes) ?? []
+  var (mean, _, _) = compare(picture, plainRight)
+  check(
+    mean <= 1.5 && (drawn.stats["stabilizedFrames"] as? Int) == 1 && (drawn.stats["stabilizing"] as? Bool) == true
+      && (drawn.stats["frameTime"] as? Double) == 0,
+    String(
+      format: "the frame at 0 s gets no turn: the view right is the plain right (mean %.3f), stats %@ %@ %@", mean,
+      "\(drawn.stats["stabilizedFrames"] ?? "-")", "\(drawn.stats["stabilizing"] ?? "-")",
+      "\(drawn.stats["frameTime"] ?? "-")"))
+  // mpv draws the frame of 1 s: its time read before the draw, as the video output does
+  timePos = 1.0
+  stabilization.newFrame(reads)
+  drawn = drawView(output, frame, yaw: 90, pitch: 0, fov: 90)
+  picture = drawn.buffer.map(rgbBytes) ?? []
+  (mean, _, _) = compare(picture, plainAhead)
+  check(
+    mean <= 1.5 && (drawn.stats["stabilizedFrames"] as? Int) == 1 && (drawn.stats["frameTime"] as? Double) == 1,
+    String(format: "the frame at 1 s gets its turn of 90 degrees: the view right is the plain view ahead (mean %.3f)", mean))
+  // The switch off: no correction, none counted, the plain picture
+  stabilization.apply(StabilizationChange(enabled: false, replaceTable: false, table: nil))
+  drawn = drawView(output, frame, yaw: 90, pitch: 0, fov: 90)
+  picture = drawn.buffer.map(rgbBytes) ?? []
+  (mean, _, _) = compare(picture, plainRight)
+  check(
+    mean <= 1.5 && (drawn.stats["stabilizedFrames"] as? Int) == 0 && (drawn.stats["stabilizing"] as? Bool) == false,
+    String(format: "the switch off: the plain view right (mean %.3f), no view counted as stabilised", mean))
+} else {
+  check(false, "a stitch output for the stabilisation")
+}
+// An equirectangular video is not stitched: a table on its player turns nothing and counts nothing (renderer C
+// corrects the stitches only)
+if let output = projectionOutput(projectionArguments(width: 320, height: 180)) {
+  output.stabilization = stabilizationAtZero([(0.5).squareRoot(), 0, (0.5).squareRoot(), 0])
+  let frame = makeFrame(width: 512, height: 256) { sphereColour($0, $1, 512, 256) }
+  let drawn = drawView(output, frame, yaw: 0, pitch: 0, fov: 90)
+  check(
+    drawn.buffer != nil && (drawn.stats["stabilizedFrames"] as? Int) == 0,
+    "an equirectangular view with a table: no view counted as stabilised (\(drawn.stats["stabilizedFrames"] ?? "-"))")
+  checkProbe("an equirectangular view with a table, not turned", drawn, yaw: 0, pitch: 0, fov: 90)
 }
 
 if failures > 0 {

@@ -1,6 +1,7 @@
-// Immuch360 (IMMUCH360-NOTE.md, patches 18, 20 and 22): the Spatial 2.5D passes of one player on macOS, or renderer C's
-// 360 view (a setup made by Setup.projection(from:) from SetProjection's arguments: the viewport pass alone for an
-// equirectangular frame, the Metal port of renderer C's stitches for the raw frame of a 360 camera).
+// Immuch360 (IMMUCH360-NOTE.md, patches 18, 20, 22 and 23): the Spatial 2.5D passes of one player on macOS, or renderer
+// C's 360 view (a setup made by Setup.projection(from:) from SetProjection's arguments: the viewport pass alone for an
+// equirectangular frame, the Metal port of renderer C's stitches for the raw frame of a 360 camera, turned by the
+// correction of the frame drawn while the player stabilises: SpatialMetalStabilization).
 //
 // mpv draws each frame at the frame size chosen here (the video's shape, capped as the setup asks) into the pixel
 // buffers of TextureHW (OpenGL) or TextureSW (software); this object reads the newest one as a Metal texture
@@ -152,6 +153,11 @@ final class SpatialMetalOutput {
   /// How mpv hands its frames over ("TextureHW": OpenGL into IOSurfaces; "TextureSW": its software renderer), for the
   /// stats; set by the video output
   var frameSource = ""
+  /// Immuch360, patch 23: the stabilisation of the video output's player (its switch, its table and the time of the
+  /// frame kept), whose correction a stitch draws with; set by the video output
+  var stabilization: SpatialMetalStabilization?
+  // Views of a stitch drawn with a correction since the previous stats, read and written under the lock
+  private var stabilizedFrames = 0
   // Frames copied through [uploadTexture] since the previous stats (0 when every frame is an IOSurface), read and
   // written under the lock
   private var copiedFrames = 0
@@ -333,6 +339,9 @@ final class SpatialMetalOutput {
     renderer.fovDegrees = view.fov
     renderer.sharp = view.sharp
     renderer.showDisparity = debug
+    // Patch 23: the correction of the frame drawn, for a stitch (renderer C corrects the stitches only)
+    let correction = setup.stitch != nil ? stabilization?.correction() : nil
+    renderer.correction = correction
     if newFrame {
       settled = false
     }
@@ -375,6 +384,9 @@ final class SpatialMetalOutput {
         }
         lastDrawnViewpoint = viewpoint
         drawnSize = (Int(size.width), Int(size.height))
+        if correction != nil {
+          stabilizedFrames += 1
+        }
       } else {
         failed += 1
       }
@@ -519,6 +531,8 @@ final class SpatialMetalOutput {
       renderer.mapSize, renderer.error, renderer.deviceName
     )
     let texelsPerPixel = renderer.texelsPerPixel
+    let stabilizing = stabilization?.stabilizing ?? false
+    let frameTime = stabilization?.frameTime ?? -1
     return locked {
       var map: [String: Any] = [
         "enabled": true,
@@ -563,6 +577,12 @@ final class SpatialMetalOutput {
         "copiedFrames": copiedFrames,
         "texelsPerPixel": Double(texelsPerPixel),
         "sharp": view.sharp,
+        // Immuch360, patch 23: the stabilisation, in renderer C's shape (patch 14): the views drawn with a correction
+        // since the previous stats, the time of the frame kept (-1 when unknown or when nothing stabilises), whether a
+        // correction applies
+        "stabilizedFrames": stabilizedFrames,
+        "frameTime": frameTime,
+        "stabilizing": stabilizing,
       ]
       if let probe {
         map["probe"] = probe.map { Int($0) }
@@ -578,6 +598,7 @@ final class SpatialMetalOutput {
       frameMs = []
       redrawMs = []
       copiedFrames = 0
+      stabilizedFrames = 0
       counters = SpatialMetalCounters()
       if wanted {
         probeRequested = true

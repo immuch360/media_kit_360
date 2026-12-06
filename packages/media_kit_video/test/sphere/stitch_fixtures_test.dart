@@ -1,4 +1,5 @@
-// Immuch360, patch 22: the fixtures of the comparison of renderer C's stitches between Linux and macOS. Each JSON of
+// Immuch360, patch 22: the fixtures of the comparison of renderer C's stitches between Linux and macOS (patch 23: a
+// fixture may also hold the correction of a stabilised frame, which both harnesses turn the stitch by). Each JSON of
 // common/renderer/test/stitch_fixtures holds a rawProjection as the Immuch360 app sends it to the plugin for the frame
 // mpv draws (its RawVideoPlan of a camera, then rewriteRawRegions of the route: written by the app's code, see the
 // "note" of each file), with that frame's size, the streams decoded and the streams in the frame. This test writes
@@ -39,7 +40,9 @@ String fixturesText(Directory folder) {
     ..writeln(
         '# what PluginProjection.raw makes of each rawProjection, as the plugin receives it. Do not edit by hand.')
     ..writeln('# view NAME YAW PITCH FOV SHARP WIDTH HEIGHT')
-    ..writeln('# fixture NAME, then kind, tracks, enabled, frame WIDTH HEIGHT, uniform NAME VALUES..., end');
+    ..writeln(
+        '# fixture NAME, then kind, tracks, enabled, frame WIDTH HEIGHT, uniform NAME VALUES..., correction W X Y Z '
+        '(a fixture turned by a stabilisation correction, patch 23), end');
   for (final (name, yaw, pitch, fov, sharp, width, height) in _views) {
     out.writeln('view $name ${_number(yaw)} ${_number(pitch)} ${_number(fov)} $sharp $width $height');
   }
@@ -63,6 +66,12 @@ String fixturesText(Directory folder) {
     final names = projection.uniforms.keys.toList()..sort();
     for (final uniform in names) {
       out.writeln('uniform $uniform ${projection.uniforms[uniform]!.map(_number).join(' ')}');
+    }
+    // Patch 23: the correction of the frame (a unit quaternion w, x, y, z of SetStabilization's table), which both
+    // harnesses turn the stitch by, as renderer C and the Metal output do with the table of a stabilised video
+    final correction = fixture['correction'] as List?;
+    if (correction != null) {
+      out.writeln('correction ${[for (final value in correction) (value as num).toDouble()].map(_number).join(' ')}');
     }
     out.writeln('end');
   }

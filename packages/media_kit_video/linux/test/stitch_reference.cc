@@ -9,7 +9,8 @@
 // rawProjection JSONs of common/renderer/test/stitch_fixtures by
 // test/sphere/stitch_fixtures_test.dart, as the plugin's Dart sends them): the
 // kind, the streams in the frame, which are decoded, the frame's size and the
-// uniforms by name. The frame is a pattern every system computes the same way
+// uniforms by name, and for a stabilised frame its correction (patch 23). The
+// frame is a pattern every system computes the same way
 // with integers (StitchPattern below and in main.swift): red across the frame,
 // green down it, blue a triangle wave along x + 2y, so that a texel moved
 // shows. Each view of the file's list is drawn into the FBO of a texture, as
@@ -36,6 +37,7 @@
 
 #include "projection_renderer.h"
 #include "projection_view.h"
+#include "stabilization.h"
 
 namespace {
 
@@ -62,6 +64,9 @@ struct Fixture {
   float enabled[2] = {1, 1};
   int frame_width = 0, frame_height = 0;
   std::map<std::string, std::vector<float>> uniforms;
+  // Patch 23: the correction of a stabilised frame (w, x, y, z), empty for
+  // none
+  std::vector<double> correction;
 };
 
 // The frame's pattern at (x, y) of a frame of width w and height h: what
@@ -119,6 +124,11 @@ bool Read(const std::string& path, std::vector<View>* views,
         values.push_back(std::strtof(value.c_str(), nullptr));
       }
       current->uniforms[name] = values;
+    } else if (head == "correction") {
+      double value = 0.0;
+      while (words >> value) {
+        current->correction.push_back(value);
+      }
     } else if (head == "end") {
       current = nullptr;
     }
@@ -223,6 +233,19 @@ int main(int argc, char** argv) {
                     frame.data());
     glBindTexture(GL_TEXTURE_2D, 0);
     renderer.set_has_frame(true);
+    // Patch 23: a fixture turned by a stabilisation correction is drawn with
+    // the uCorrection renderer C takes from a table of that one frame
+    float correction[9] = {};
+    bool corrected = false;
+    if (!fixture.correction.empty()) {
+      std::string reason;
+      auto table = stabilization::Table::Of({0}, fixture.correction, &reason);
+      Check(table != nullptr, fixture.name + ": the correction " + reason);
+      if (table != nullptr) {
+        table->SampleMatrixAt(0, correction);
+        corrected = true;
+      }
+    }
 
     for (const auto& view : views) {
       GLuint target = 0, framebuffer = 0;
@@ -244,7 +267,8 @@ int main(int argc, char** argv) {
       projection_view.sharp = view.sharp;
       const std::string name = fixture.name + "-" + view.name;
       const bool drawn =
-          renderer.DrawView(setup, projection_view, view.width, view.height);
+          renderer.DrawView(setup, projection_view, view.width, view.height, 0,
+                            corrected ? correction : nullptr);
       std::vector<unsigned char> pixels(
           static_cast<size_t>(view.width) * view.height * 4);
       glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);

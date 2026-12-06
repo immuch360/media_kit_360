@@ -190,6 +190,9 @@ final class SpatialMetalRenderer {
       if stitch != oldValue { stitchBase = stitch?.baseUniforms() }
     }
   }
+  /// Immuch360, patch 23: the stabilisation of the frame drawn, uCorrection's nine values column major (K^T of the
+  /// frame's correction, stabilization.h), nil for none; the stitches only, as renderer C
+  var correction: [Float]?
 
   /// Whether every pass was made: false shows the left eye only
   let stereoAvailable: Bool
@@ -601,6 +604,18 @@ final class SpatialMetalRenderer {
     uniforms.uViewToSphere = view.viewToSphere
     uniforms.uTanFov = view.tanFov
     uniforms.view = SIMD4<Float>(sharp ? 1 : 0, texels, Float(target.width), Float(target.height))
+    // The stabilisation of the frame (patch 23): identity when there is none, as renderer C
+    if let correction, correction.count == 9 {
+      uniforms.stabilize = SIMD4<Float>(1, 0, 0, 0)
+      uniforms.uCorrection = simd_float3x3(
+        columns: (
+          SIMD3(correction[0], correction[1], correction[2]), SIMD3(correction[3], correction[4], correction[5]),
+          SIMD3(correction[6], correction[7], correction[8])
+        ))
+    } else {
+      uniforms.stabilize = SIMD4<Float>(0, 0, 0, 0)
+      uniforms.uCorrection = matrix_identity_float3x3
+    }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = target
     pass.colorAttachments[0].loadAction = .clear

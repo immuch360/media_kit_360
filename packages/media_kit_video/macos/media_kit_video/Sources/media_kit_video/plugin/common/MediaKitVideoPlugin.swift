@@ -77,8 +77,8 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
           fov: MediaKitVideoPlugin.floatOf(args["fov"], 90),
           sharp: (args["sharp"] as? NSNumber)?.boolValue ?? true
         ))
-    // Immuch360 (IMMUCH360-NOTE.md, patches 20 and 22): renderer C's 360 view and its stitches of the raw 360 cameras,
-    // in Metal; the stabilisation and two players for one raw file are not on macOS yet, and are answered not ok rather
+    // Immuch360 (IMMUCH360-NOTE.md, patches 20, 22 and 23): renderer C's 360 view, its stitches of the raw 360 cameras
+    // and their stabilisation, in Metal; two players for one raw file are not on macOS, and are answered not ok rather
     // than not implemented
     case "VideoOutputManager.SetProjection":
       handleSetProjectionMethodCall(call.arguments, result)
@@ -90,7 +90,13 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
           probe: (args["probe"] as? NSNumber)?.boolValue ?? false
         ))
     case "VideoOutputManager.SetStabilization":
-      result(["ok": false, "reason": "not on this system yet: the stabilisation of raw videos"])
+      // The table's typed lists (an Int64List of times, a Float64List of corrections) as plain lists
+      let args = MediaKitVideoPlugin.unpackLists(call.arguments as? [String: Any] ?? [:])
+      result(
+        videoOutputManager.setStabilization(
+          handle: MediaKitVideoPlugin.handleOf(args),
+          arguments: args
+        ))
     case "VideoOutputManager.SetPartner":
       result(["ok": false, "reason": "not on this system yet: two players for one raw file"])
     case "VideoOutputManager.SetSpatialDebug":

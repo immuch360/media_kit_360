@@ -298,16 +298,27 @@ void main() {
   });
 
   test('renderer C on Windows, Linux and macOS (patch 20: its 360 view in Metal); the stitches of raw files there too '
-      '(patch 22: in Metal on macOS); the stabilisation of raw files on Windows and Linux, two players for one raw file '
-      'on Windows only', () {
+      '(patch 22: in Metal on macOS), and their stabilisation (patch 23: in Metal on macOS); two players for one raw '
+      'file on Windows only', () {
     expect(PluginRenderer.supported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     expect(PluginRenderer.stitchSupported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
-    expect(PluginRenderer.stabilizationSupported, Platform.isWindows || Platform.isLinux);
+    expect(PluginRenderer.stabilizationSupported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     expect(PluginRenderer.pairingSupported, Platform.isWindows);
     if (Platform.isMacOS) {
       expect(PluginRenderer.supported, isTrue);
       expect(PluginRenderer.stitchSupported, isTrue);
-      expect(PluginRenderer.stabilizationSupported, isFalse);
+      expect(PluginRenderer.stabilizationSupported, isTrue);
+    }
+  });
+
+  test('the stabilisation of raw files for a system named, wherever the test runs: the three computers (patch 23: '
+      'macOS in Metal), no phone', () {
+    for (final platform in TargetPlatform.values) {
+      expect(
+        PluginRenderer.stabilizationSupportedOn(platform),
+        platform == TargetPlatform.windows || platform == TargetPlatform.linux || platform == TargetPlatform.macOS,
+        reason: platform.name,
+      );
     }
   });
 

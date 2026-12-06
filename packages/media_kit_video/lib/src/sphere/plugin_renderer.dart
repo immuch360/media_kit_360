@@ -537,8 +537,28 @@ class PluginRenderer {
   static bool get stitchSupported => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
   /// Where renderer C stabilises a raw 360 video with its camera's motion ([setStabilization]): Windows and Linux. On
-  /// macOS the stitch is drawn without it ([setStabilization] is answered not ok there).
-  static bool get stabilizationSupported => !kIsWeb && (Platform.isWindows || Platform.isLinux);
+  /// macOS the stitch is drawn without it ([setStabilization] is answered not ok there). [stabilizationSupportedOn]
+  /// gives the same rule for a system the caller names.
+  static bool get stabilizationSupported {
+    final system = _system;
+    return !kIsWeb && system != null && stabilizationSupportedOn(system);
+  }
+
+  /// [stabilizationSupported] on [platform]: the app's gate asks it of defaultTargetPlatform, which its tests set, so
+  /// that a test of the gate tells every system apart wherever it runs
+  static bool stabilizationSupportedOn(TargetPlatform platform) => switch (platform) {
+    TargetPlatform.windows || TargetPlatform.linux => true,
+    _ => false,
+  };
+
+  /// The computer this runs on, null on another system
+  static TargetPlatform? get _system => Platform.isWindows
+      ? TargetPlatform.windows
+      : Platform.isLinux
+      ? TargetPlatform.linux
+      : Platform.isMacOS
+      ? TargetPlatform.macOS
+      : null;
 
   /// The default cap of the output's height, in lines: the render height cap of Immuch360's flat player
   /// ([VideoController.maxOutputHeight] there)

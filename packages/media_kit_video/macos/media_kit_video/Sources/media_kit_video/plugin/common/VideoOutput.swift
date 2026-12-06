@@ -2,6 +2,10 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 
+#if SWIFT_PACKAGE
+  import Mpv
+#endif
+
 #if canImport(Flutter)
   import Flutter
 #elseif canImport(FlutterMacOS)
@@ -51,6 +55,9 @@ public class VideoOutput: NSObject {
   private var redrawQueued = false
   // Immuch360 (IMMUCH360-NOTE.md, patch 20): how mpv hands its frames over, for the stats of the Metal output
   private var frameSource = "TextureSW"
+  // Immuch360 (IMMUCH360-NOTE.md, patch 23): the stabilisation of this player (VideoOutputManager.SetStabilization),
+  // kept here so that it outlives a Metal output, as renderer C keeps it in the player's output on Windows and Linux
+  private let stabilization = SpatialMetalStabilization()
 
   init(
     handle: Int64,
@@ -322,6 +329,7 @@ public class VideoOutput: NSObject {
       }
       reason = why
       made.frameSource = frameSource
+      made.stabilization = stabilization
       setSpatialObject(made)
       hardware?.finishBeforeRead = true
       // The frame at the size the passes ask for
@@ -392,6 +400,42 @@ public class VideoOutput: NSObject {
     return spatial.stats(probe: false)
   }
 
+  /// Immuch360 (IMMUCH360-NOTE.md, patch 23): VideoOutputManager.SetStabilization, renderer C's call of patch 14: the
+  /// switch, and the table of corrections of a raw 360 video when "table" is true (none removes it). The stitch of the
+  /// frame shown is drawn again at once, a paused one included. The answer is StabilizationResult's: not ok with the
+  /// reason of a table that cannot be used, as renderer C checks it.
+  public func setStabilization(_ arguments: [String: Any]) -> [String: Any] {
+    guard #available(macOS 10.15, *) else {
+      return ["ok": false, "reason": "macOS 10.15 or later is needed for Metal"]
+    }
+    let (change, reason) = StabilizationChange.of(arguments)
+    guard let change else {
+      return ["ok": false, "reason": reason ?? "no table"]
+    }
+    stabilization.apply(change)
+    if spatialOutput != nil {
+      queueRedraw()
+    }
+    return ["ok": true]
+  }
+
+  /// What the stabilisation reads of mpv (patch 23): time-pos, container-fps, speed, the target time of the frame mpv
+  /// draws next and mpv's clock
+  private var stabilizationReads: StabilizationReads {
+    let handle = self.handle
+    func double(_ name: String) -> Double? {
+      var value = 0.0
+      return mpv_get_property(handle, name, MPV_FORMAT_DOUBLE, &value) >= 0 ? value : nil
+    }
+    return StabilizationReads(
+      timePos: { double("time-pos") },
+      containerFps: { double("container-fps") },
+      targetTime: { [weak self] in self?.texture?.nextFrameTargetTime() ?? 0 },
+      now: { mpv_get_time_us(handle) },
+      speed: { double("speed") }
+    )
+  }
+
   public func setSpatialDebug(_ disparityMap: Bool) -> Bool {
     guard #available(macOS 10.15, *), let spatial = spatialOutput else { return false }
     spatial.setDebug(disparityMap)
@@ -433,6 +477,8 @@ public class VideoOutput: NSObject {
         return
       }
       let output = spatial.outputSize(frame: that.currentSize)
+      // Patch 23: a frame drawn before the stabilisation went on takes time-pos as its time
+      that.stabilization.frameKept(that.stabilizationReads)
       that.present(spatial, source: kept, output: output, newFrame: false)
     }
   }
@@ -451,6 +497,8 @@ public class VideoOutput: NSObject {
     if disposed {
       return
     }
+    // Patch 23: the time of the frame mpv is about to hand over, read before it is drawn (stabilization.h)
+    stabilization.newFrame(stabilizationReads)
     texture.render(frame)
     guard let source = texture.copyPixelBuffer()?.takeRetainedValue() else {
       return

@@ -341,6 +341,17 @@ jobs:
           name: media_kit_360-stitch-reference-linux
           path: ${{ runner.temp }}/stitch-reference
 
+      # Patch 23: common/renderer/stabilization.h ported to Swift, with the test vectors of stabilization_test.cc, and
+      # the stabilisation of one player with fake times of mpv (no Metal, no mpv)
+      - name: The stabilisation of raw videos, ported to Swift
+        run: |
+          set -euo pipefail
+          xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" -o "$RUNNER_TEMP/stabilization_test" \
+            media_kit_video/Sources/media_kit_video/plugin/spatial/Stabilization.swift \
+            media_kit_video/Sources/media_kit_video/plugin/spatial/SpatialMetalStabilization.swift \
+            test/stabilization/main.swift
+          "$RUNNER_TEMP/stabilization_test"
+
       # With the pixel buffers of TextureSW and TextureHW as the plugin makes them, to count the frames copied; the
       # stitches compared with the reference pictures of Linux (patch 22)
       - name: The Spatial passes and the 360 view on the Metal device
@@ -389,6 +400,17 @@ jobs:
         with:
           name: media_kit_360-stitch-reference-linux
           path: ${{ runner.temp }}/stitch-reference
+
+      # Patch 23: common/renderer/stabilization.h ported to Swift, with the test vectors of stabilization_test.cc, and
+      # the stabilisation of one player with fake times of mpv (no Metal, no mpv)
+      - name: The stabilisation of raw videos, ported to Swift
+        run: |
+          set -euo pipefail
+          xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" -o "$RUNNER_TEMP/stabilization_test" \
+            media_kit_video/Sources/media_kit_video/plugin/spatial/Stabilization.swift \
+            media_kit_video/Sources/media_kit_video/plugin/spatial/SpatialMetalStabilization.swift \
+            test/stabilization/main.swift
+          "$RUNNER_TEMP/stabilization_test"
 
       - name: The Spatial passes and the 360 view on the Metal device
         run: |
