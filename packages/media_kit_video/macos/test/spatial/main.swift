@@ -1074,16 +1074,17 @@ if let stacked = stitchFixtures.first(where: { $0.name == "osmo360-kb-stacked" }
 }
 
 // 19. One lens decoded (uEnabled 1, 0): the half of the sphere of the other lens black, the rest seen; one EAC track:
-// its three faces seen, the other three black
-for (name, seenView, blackView) in [
-  ("osmo360-kb-one-lens", "behind", "ahead"), ("gopro-max-eac-one-track", "ahead", "behind"),
+// its three faces (left, front, right) seen, the back black (a wide view ahead also reaches the top and bottom faces
+// of the other track: at most half of it black)
+for (name, seenView, blackView, seenAtMost) in [
+  ("osmo360-kb-one-lens", "behind", "ahead", 0.01), ("gopro-max-eac-one-track", "ahead", "behind", 0.5),
 ] {
   guard let pictures = metalPictures[name], let seen = pictures[seenView], let black = pictures[blackView] else {
     check(false, "\(name): drawn")
     continue
   }
   check(
-    blackShare(seen) < 0.01 && blackShare(black) > 0.95,
+    blackShare(seen) < seenAtMost && blackShare(black) > 0.95,
     String(format: "%@: %@ seen (%.1f %% black), %@ black (%.1f %%)", name, seenView, 100 * blackShare(seen), blackView, 100 * blackShare(black)))
 }
 

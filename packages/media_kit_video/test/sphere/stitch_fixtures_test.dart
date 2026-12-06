@@ -18,7 +18,8 @@ import 'package:media_kit_video/sphere.dart';
 
 /// The views drawn of every fixture: name, yaw, pitch, vertical field of view (degrees), sharp (1 at rest, 0 moving),
 /// output width and height. At 480 x 270 a frame of up to 1060 texels around the sphere is magnified (Catmull-Rom at
-/// rest), a wider one is shrunk (four reads at rest); 240 x 135 shrinks every frame
+/// rest), a wider one is shrunk (four reads at rest); 240 x 136 shrinks every frame. Sizes are even, as the outputs of
+/// renderer C and of the Metal output are
 const _views = <(String, double, double, double, int, int, int)>[
   ('ahead', 0, 0, 90, 1, 480, 270),
   ('right', 90, 0, 90, 1, 480, 270),
@@ -27,7 +28,7 @@ const _views = <(String, double, double, double, int, int, int)>[
   ('down', 45, -60, 90, 1, 480, 270),
   ('zenith', 0, 85, 90, 1, 480, 270),
   ('moving', 30, 10, 90, 0, 480, 270),
-  ('shrunk', -150, -20, 110, 1, 240, 135),
+  ('shrunk', -150, -20, 110, 1, 240, 136),
 ];
 
 String _number(double value) => value == value.roundToDouble() && value.abs() < 1e9 ? '${value.toInt()}' : '$value';

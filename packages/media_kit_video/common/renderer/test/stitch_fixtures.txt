@@ -9,7 +9,7 @@ view left-up -90 30 100 1 480 270
 view down 45 -60 90 1 480 270
 view zenith 0 85 90 1 480 270
 view moving 30 10 90 0 480 270
-view shrunk -150 -20 110 1 240 135
+view shrunk -150 -20 110 1 240 136
 fixture gopro-max-eac-one-track
 kind 2
 tracks 1
