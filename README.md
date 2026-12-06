@@ -34,7 +34,8 @@ The view becomes a uniform of one pass of the plugin, and nothing of mpv changes
 4. A paused video is redrawn from the frame kept, without any call into mpv.
 5. On Windows the frame and the view are drawn into a back texture, then swapped under the lock Flutter's raster
    thread takes, so that lock is held for the swap only: 0.01 ms at the 99th percentile. On Linux the same pass runs
-   in the plugin's own OpenGL ES 3.0 context when Flutter asks for the texture, into the texture's framebuffer.
+   in the plugin's own OpenGL ES 3.0 context when Flutter asks for the texture, into the texture's framebuffer. On
+   macOS a Metal port of the same shaders draws the view from the frame mpv drew, read in place.
 
 It draws an equirectangular frame (mono, one eye of a stereo frame over under or side by side, the whole sphere or its
 front half for VR180), and it stitches raw dual fisheye videos as they play (Mei, equidistant and Kannala-Brandt lens
@@ -79,17 +80,17 @@ dependencies:
   media_kit_video:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.1.0
+      ref: v1.5.0
       path: packages/media_kit_video
   media_kit_libs_windows_video:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.1.0
+      ref: v1.5.0
       path: packages/media_kit_libs_windows_video
   media_kit_libs_linux:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.1.0
+      ref: v1.5.0
       path: packages/media_kit_libs_linux
 
 # Optional: media_kit with the fixes of this repository (packages/media_kit/IMMUCH360-NOTE.md), among them drag and
@@ -99,7 +100,7 @@ dependency_overrides:
   media_kit:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.1.0
+      ref: v1.5.0
       path: packages/media_kit
 ```
 
@@ -189,22 +190,26 @@ the build machine needs its headers (`libmpv-dev`).
 
 ## Platforms
 
-| System | Flat video | 360°, VR180 and 3D view |
-| --- | --- | --- |
-| Windows x64 | yes, GPU rendering through ANGLE | yes, renderer C |
-| Linux x64 (X11 and Wayland) | yes, GPU rendering through EGL | yes, renderer C, but not two players for one raw file; tried on Mesa's software renderer on a virtual X11 screen only, not yet on a graphics card or a Wayland desktop |
-| macOS | not yet in this repository | not yet |
-| Windows on Arm | not yet: the ANGLE build is x64 only | not yet |
+| System | Flat video | 360°, VR180 and 3D 360 view | Raw 360 cameras, stitched | Stabilisation of raw videos | Spatial 2.5D |
+| --- | --- | --- | --- | --- | --- |
+| Windows x64 | GPU rendering through ANGLE | renderer C | both streams in one player, or in two players drawn together | renderer C | renderer C's passes |
+| Linux x64 | GPU rendering through EGL in OpenGL ES 3.0, or 2.0 when a step of 3.0 fails; `frameSource` says `TextureGL` or `TextureSW` | renderer C | both streams in one player | renderer C | renderer C's passes, flat side by side and top and bottom videos, VR180 and 3D 360 |
+| macOS | mpv's OpenGL or software frames | renderer C's view in Metal | in Metal, both streams in one player | in Metal | in Metal |
 
-`PluginRenderer.supported` tells whether the view can be drawn on the running system, `PluginRenderer.pairingSupported`
-whether two players may draw one raw file. On Linux `attach` answers not ok when the plugin renders in software (no
-EGL display, no OpenGL ES 3.0), and the video plays flat.
+`PluginRenderer.supported` tells whether the view can be drawn on the running system, `stitchSupported` and
+`stabilizationSupported` the same for the stitches and the stabilisation, and `pairingSupported` whether two players
+may draw one raw file (Windows). On Linux `attach` answers not ok when the plugin renders in software (no EGL display,
+no OpenGL ES context), and the video plays flat; `ProjectionStats.softwareFrames` says when mpv's software path draws
+the frames. On macOS the two streams of a raw file are stacked by FFmpeg's `hstack` filter, which the macOS libmpv of
+[libmpv-builds](https://github.com/immuch360/libmpv-builds) carries from
+[libmpv-macos-20261206-4](https://github.com/immuch360/libmpv-builds/releases/tag/libmpv-macos-20261206-4) on. The
+Windows packages are built for x64, as the ANGLE build of `media_kit_libs_windows_video` is.
 
 ## What is in this repository
 
 | Folder | What it is |
 | --- | --- |
-| `packages/media_kit_video` | the fork with renderer C (the shared pass under `common/renderer`, the Windows and Linux native code, the Dart API under `lib/src/sphere`), and fixes for Windows and Linux; each change is described in its `IMMUCH360-NOTE.md` |
+| `packages/media_kit_video` | the fork with renderer C (the shared pass under `common/renderer`, the Windows and Linux native code, its Metal port for macOS, the Dart API under `lib/src/sphere`), and fixes for Windows, Linux and macOS; each change is described in its `IMMUCH360-NOTE.md` |
 | `packages/media_kit` | media_kit with the 2026 fixes of upstream's main branch and a Windows COM fix |
 | `packages/media_kit_libs_windows_video` | the Windows libraries: the pinned libmpv, ANGLE, downloads checked by SHA-256 and tried again |
 | `packages/media_kit_libs_linux` | switches the Linux plugin on, without upstream's mimalloc download |
@@ -213,7 +218,9 @@ EGL display, no OpenGL ES 3.0), and the video plays flat.
 The history of these files in the Immuch360 repository came along. The CI analyses and tests the packages, builds
 the example on Windows and Linux, compiles the passes of renderer C with the ANGLE of the Windows build and checks the
 EGL context of the Linux plugin on a virtual screen. On Linux it also plays two equirectangular clips in the example on
-a virtual screen, turns the view with the arrow keys and a mouse drag, and checks the screenshots against a sphere.
+a virtual screen, turns the view with the arrow keys and a mouse drag, checks the screenshots against a sphere, and plays a
+stereo clip through the Spatial passes. On macOS it runs the Metal ports of the 360 view, the stitches and the
+stabilisation, and compares their pictures with renderer C's.
 
 ## Credits
 

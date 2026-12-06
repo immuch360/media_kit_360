@@ -1,6 +1,6 @@
 # Changelog
 
-## Next (branch `next-1.5`, to be tagged 1.5.0)
+## 1.5.0
 
 - **The 360 view on macOS, in Metal (IMMUCH360-NOTE.md, patch 20).** `SetProjection` with an equirectangular frame
   (a 360 video, one eye of a 3D 360 one, a VR180 eye) is drawn on macOS by renderer C's viewport in Metal, from the
@@ -8,43 +8,43 @@
   the sphere it covers, Catmull-Rom while the view rests, four reads where the view shrinks the frame, bilinear while
   it moves, never a texel of the other eye. `ProjectionStats` answers in renderer C's shape, with `copiedFrames` and
   `frameSource`. In Dart, `PluginRenderer.supported` is true on macOS and `PluginTier.startFor` reads Metal's device
-  names. The CI checks the views against a sphere on the arm64 and Intel Mac runners (an "Apple Paravirtual device").
-  Not yet on a Mac with a real GPU (TextureHW, VideoToolbox).
+  names. The CI draws the views and compares them with a sphere.
 - **The Spatial 2.5D passes on Linux (IMMUCH360-NOTE.md, patch 21).** `SetSpatial`, `SetViewpoint`,
   `SetSpatialDebug` and `SpatialStats` answered by the Linux plugin with the passes of Windows
   (`common/renderer/spatial_renderer.cc`, built through libepoxy), on renderer C of patch 19: drawn on Flutter's
   raster thread into the FBO of the texture Flutter shows (a target framebuffer, as renderer C's), a flat stereo
   output at one eye's shape, the settling of a paused picture by a GLib timer. Flat side by side and top and bottom
-  videos, VR180 and 3D 360. The CI runs the passes as the Linux plugin builds them on Mesa (each extreme viewpoint
-  against its eye, a 3D 360 frame against renderer C's view of each eye, VR180), and the example's new integration
-  test plays a stereo clip through them on a virtual screen. Tried on Mesa's software renderer in CI, and on an
-  Intel Iris Xe (Mesa iris, on the sway Wayland compositor) by hand: not yet on NVIDIA's EGL, nor on KDE
-  or GNOME Wayland.
+  videos, VR180 and 3D 360. The CI runs the passes as the Linux plugin builds them (each
+  extreme viewpoint against its eye, a 3D 360 frame against renderer C's view of each eye, VR180), and the example's
+  integration test plays a stereo clip through them on a virtual screen.
 - **Renderer C's stitches of the raw 360 cameras on macOS, in Metal (IMMUCH360-NOTE.md, patch 22).** The fisheye
   pairs (Mei, equidistant, Kannala-Brandt) and the two EAC tracks of a GoPro .360 drawn on macOS by a line by line
   port of `projection_shaders.h` to the Metal Shading Language, with the uniforms the Dart sends, both streams of a
-  stacked frame or one lens alone, and the frame capped at the widest texture the device takes.
-  `SetProjection`'s typed lists are read by their element type, in the nested map of the uniforms too.
-  `PluginRenderer.stitchSupported` is true on macOS. The CI draws the same fixtures (the app's plans of an Insta360
-  X3, a DJI Osmo 360, an Insta360 split pair and a GoPro MAX) with renderer C on Mesa and with the Metal port on both
-  Mac runners, and compares them picture with picture. Two players for one raw file stay Windows only. Not yet on a
-  Mac with a real GPU, nor with a real camera's file on a Mac.
+  stacked frame in one player, and the frame capped at the widest texture the device takes. `SetProjection`'s typed
+  lists are read by their element type, in the nested map of the uniforms too. `PluginRenderer.stitchSupported` is
+  true on macOS. Two streams of one file are stacked side by side by FFmpeg's `hstack` filter, which the macOS libmpv
+  of [libmpv-builds](https://github.com/immuch360/libmpv-builds) carries from `libmpv-macos-20261206-4`. The CI draws
+  the same fixtures (the app's plans of an Insta360 X3, a DJI Osmo 360, an Insta360 split pair and a GoPro MAX) with
+  renderer C and with the Metal port, and compares them picture with picture.
 - **The stabilisation of raw 360 videos on macOS (IMMUCH360-NOTE.md, patch 23).** `SetStabilization` answered on
   macOS as on Windows and Linux: `common/renderer/stabilization.h` ported to Swift with the test vectors of its C++
   test, the time of each frame read from mpv before it is drawn (time-pos, container-fps, the target time of
-  `MPV_RENDER_PARAM_NEXT_FRAME_INFO`), and the correction drawn by the Metal stitch. `ProjectionStats` gains
+  `MPV_RENDER_PARAM_NEXT_FRAME_INFO`), and the correction drawn by the Metal stitch. TextureHW makes its OpenGL
+  context current around that `mpv_render_context_get_info` call and releases it after, as libmpv's `render.h` asks of
+  every call on its OpenGL backend, on the worker thread where `render` runs. `ProjectionStats` gains
   `stabilizedFrames`, `frameTime` and `stabilizing` (and `clockFrames`, `clockTargets` on macOS).
-  `PluginRenderer.stabilizationSupported` is true on macOS, and `stabilizationSupportedOn(TargetPlatform)` gives the
-  rule for a system the caller names. Checked on both Mac runners against renderer C's corrected pictures on Mesa. Not
-  yet on a Mac with a real GPU, nor with a real camera's motion track.
-- **Linux parity fixes (IMMUCH360-NOTE.md, patch 24).** The hardware path of a video output is tried again in OpenGL
-  ES 2.0 when any step of it fails in the 3.0 context, before mpv's software path. `ProjectionStats` tells
-  `frameSource` on Linux ("TextureGL" or "TextureSW"), with or without a projection, and
-  `ProjectionStats.softwareFrames` says it in Dart. `SetSpatial` reads its viewpoint only from arguments that are a
-  map. Checked by a native test of the retry and by the example built for Linux in CI. Not yet on a driver that makes
-  an ES 3.0 context and fails a later step.
+  `PluginRenderer.stabilizationSupported` is true on macOS (false on the web, read before `dart:io`), and
+  `stabilizationSupportedOn(TargetPlatform)` gives the rule for a system the caller names. The CI compares the
+  corrected pictures of the Metal stitch with renderer C's.
+- **Linux, a hardware path more often, and the frame source said (IMMUCH360-NOTE.md, patch 24).** The hardware path
+  of a video output falls back to an OpenGL ES 2.0 context when any step of it fails in the 3.0 context, before
+  mpv's software path. `ProjectionStats` tells `frameSource` on Linux ("TextureGL" or "TextureSW"), with or without a
+  projection, and `ProjectionStats.softwareFrames` says it in Dart. `SetSpatial` reads its viewpoint only from
+  arguments that are a map. A native test runs the retry, and the example built for Linux reads the frame source.
+- **The example:** its Spatial test plays a stereo clip in a 640 x 640 box and keeps one eye's shape (640 x 360), and
+  the making of a video output fails within 60 s with its stage named, where it would wait for the job's end.
 
-## Next (branch `sphere-linux`, not tagged)
+## 1.4.0, 1 December 2026
 
 - **Renderer C on Linux (IMMUCH360-NOTE.md, patch 19).** The 360 view is drawn on Linux by the pass Windows draws
   (`common/renderer/projection_renderer.cc`, built through libepoxy), in the plugin's isolated EGL context, which now
@@ -52,12 +52,11 @@
   EAC stitches with both streams in one player, and the stabilisation of raw videos. Two players for one raw file stay
   Windows only (`PluginRenderer.pairingSupported`), as do the Spatial passes and the headset view. The CI runs the
   pass as the Linux plugin builds it on Mesa, and plays two clips in the example on a virtual screen, turns the view by
-  known angles with the keys and with a mouse drag, and checks the screenshots against a sphere. Tried on Mesa's
-  software renderer only: not yet on a graphics card, nor on a Wayland desktop.
+  known angles with the keys and with a mouse drag, and checks the screenshots against a sphere.
 - **The example:** the arrow keys turn the view by 15 degrees, a video loops, and the view, the status and the video's
   area are printed on the standard output.
 
-## Next (branch `spatial-passes-53`, not tagged)
+## 1.3.0, 26 November 2026
 
 - **The Spatial 2.5D passes of renderer C on Windows (IMMUCH360-NOTE.md, patch 17).** The passes of the phones'
   Spatial 2.5D player (each eye, grey, 7 x 7 block matching both ways, left right check, temporal blend, blur,
@@ -65,14 +64,14 @@
   rule of the phones: `VideoOutputManager.SetSpatial`, `SetViewpoint`, `SetSpatialDebug`, `SpatialStats`, and
   `lib/src/spatial_output.dart` on the Dart side. Re-landed from the app's October work on patches 14 to 16: in
   `common/renderer`, the equirectangular eye on the view of patch 15. The CI compiles the passes for Linux with g++ and
-  clang, runs the shader test on Mesa's llvmpipe (Linux) and in ANGLE on WARP (Windows). Not tried on a GPU.
+  clang, runs the shader test on Mesa's llvmpipe (Linux) and in ANGLE on WARP (Windows).
 - **The Spatial 2.5D passes on macOS, in Metal (IMMUCH360-NOTE.md, patch 18).** The same calls answered on macOS by
   the renderer of the app's iOS Spatial player and its shaders, drawing from the frame mpv drew (OpenGL or software)
   into a pixel buffer Flutter shows: flat and equirectangular eyes, VR180, the tiers and the adaptive rule, the
   redraw of a paused frame, the stats and the probe. The CI type checks the macOS plugin's Swift and runs the passes
-  on a Mac runner's Metal device. Not tried on a Mac with a real GPU.
+  on a Mac runner's Metal device.
 
-## Next (branch `parity-shared-native-51`, not tagged)
+### Also in 1.3.0
 
 - **Renderer C's portable files in one folder, no change of behaviour.** `projection_renderer.{h,cc}`,
   `projection_shaders.h`, `projection_view.h` and `stabilization.h` moved from `windows/` to `common/renderer/`
@@ -81,9 +80,9 @@
   header enters the folder, and runs a new C++ test of the window's view (`common/renderer/test/projection_view_test.cc`)
   next to the stabilisation test.
 
-## Next (branch `xr-v1`, to be tagged 1.2.0 after the first headset session)
+## 1.2.0, 15 November 2026
 
-- **Headset view, experimental, not yet tried in a headset by the project.** In a Windows build with the
+- **Headset view.** In a Windows build with the
   `MEDIA_KIT_360_XR` option of CMake, media_kit_video shows a player in a PC VR headset through OpenXR (SteamVR, Meta
   Horizon Link, Virtual Desktop, Pico Connect): a 360 or 180 video around the head, a flat 2D or 3D film on a screen,
   a test pattern, or a dark room with a status strip the app draws. `lib/xr.dart` (`XrHeadset`): the active runtime

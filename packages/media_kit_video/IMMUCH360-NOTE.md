@@ -637,36 +637,41 @@ mismatch on a hybrid GPU machine.
    plugin/spatial/`: `Stabilization.swift`, `SpatialMetalStabilization.swift`, `SpatialMetalOutput.swift`,
    `SpatialMetalRenderer.swift`, `SpatialMetalStitch.swift`; `plugin/common/VideoOutput.swift`,
    `VideoOutputManager.swift`, `MediaKitVideoPlugin.swift`, `ResizableTextureProtocol.swift`,
-   `SafeResizableTexture.swift`, `TextureSW.swift`;
-   `plugin/TextureHW.swift`; `macos/test/stabilization/main.swift`, `macos/test/spatial/main.swift`;
-   `linux/test/stitch_reference.cc`, `common/renderer/test/stitch_fixtures`, `test/sphere/stitch_fixtures_test.dart`;
-   `lib/src/sphere/plugin_renderer.dart`; 6 December 2026; Immuch360 desktop parity plan, lot S3. Numbered 23: lot F1
-   of the same plan numbered its own change 22 too; it is patch 24 since the merge). The stabilisation of
-   patch 14 on macOS. `VideoOutputManager.SetStabilization` takes the arguments and gives the answers of Windows and
-   Linux (handle, enabled, and with "table" true a table of times in microseconds and four values a frame, none
-   removing it; refused with renderer C's reasons: no frame, the wrong number of values, times that do not rise, a
-   correction that is no rotation). `Stabilization.swift` is a port of `common/renderer/stabilization.h` to Swift (the
-   table, its slerp between frames, uCorrection = K^T column major, the frame clock), with the same steps, constants
-   and refusals; `macos/test/stabilization/main.swift` runs the checks of `common/renderer/test/stabilization_test.cc`
-   with its test vectors, the 50 random rotations included (the generators of libstdc++ written out: mt19937 seeded with
-   14, its polar normal distribution, its uniform one; checked against the values the C++ generator prints). The video
-   output keeps the switch and the table (`SpatialMetalStabilization`, so that they outlive a Metal output) and, before
-   mpv draws each new frame, reads that frame's time as renderer C does on Linux: time-pos, the frame period from
-   container-fps, the target time of `mpv_render_context_get_info` with `MPV_RENDER_PARAM_NEXT_FRAME_INFO` (a new
-   `nextFrameTargetTime()` of TextureSW and TextureHW) and `mpv_get_time_us`, through the frame clock; where mpv gives
-   no target time, time-pos as it is. A frame drawn again (a view, the switch, a probe) keeps its time; one drawn before
-   the table came takes time-pos. The Metal stitch of patch 22 draws with `uStabilize` 1 and that frame's `uCorrection`
-   (the stitches only, as renderer C: an equirectangular view is never turned). `ProjectionStats` gains renderer C's
-   `stabilizedFrames`, `frameTime` and `stabilizing`, and on macOS `clockFrames` and `clockTargets` (the new frames
-   timed, and those mpv gave a target time with). In Dart, `PluginRenderer.stabilizationSupported` is true on macOS, and
-   `stabilizationSupportedOn(TargetPlatform)` gives the same rule for a system the caller names (the app's gate asks it
-   of `defaultTargetPlatform`, so its test tells the three systems apart wherever it runs). Checked in CI: the Swift
-   port's test on both macOS runners; two new fixtures of the stitch comparison carry a correction (an X3 side by side
-   file turned 90 degrees about the view's y axis, a GoPro MAX file turned 25 degrees about an oblique axis), drawn by
-   renderer C on llvmpipe (`stitch_reference.cc` turns them with `stabilization::Table`) and by the Metal port, picture
-   against picture; on Metal, the turned X3 at yaw Y is the plain one at Y - 90, the correction follows the frame's
-   time and the switch, and an equirectangular view with a table counts no stabilised view. Not tried on a Mac with a
-   real GPU, nor with a real camera's file and its motion track on a Mac.
+   `SafeResizableTexture.swift`, `TextureSW.swift`; `plugin/TextureHW.swift`; `macos/test/stabilization/main.swift`,
+   `macos/test/spatial/main.swift`; `linux/test/stitch_reference.cc`, `common/renderer/test/stitch_fixtures`,
+   `test/sphere/stitch_fixtures_test.dart`; `lib/src/sphere/plugin_renderer.dart`; 6 December 2026; Immuch360 desktop
+   parity plan, lot S3. Numbered 23: lot F1 of the same plan numbered its own change 22 too; it is patch 24 since the
+   merge). The stabilisation of patch 14 on macOS. `VideoOutputManager.SetStabilization` takes the arguments and gives
+   the answers of Windows and Linux (handle, enabled, and with "table" true a table of times in microseconds and four
+   values a frame, none removing it; refused with renderer C's reasons: no frame, the wrong number of values, times that
+   do not rise, a correction that is no rotation). `Stabilization.swift` is a port of `common/renderer/stabilization.h`
+   to Swift (the table, its slerp between frames, uCorrection = K^T column major, the frame clock), with the same steps,
+   constants and refusals; `macos/test/stabilization/main.swift` runs the checks of
+   `common/renderer/test/stabilization_test.cc` with its test vectors, the 50 random rotations included (the generators
+   of libstdc++ written out: mt19937 seeded with 14, its polar normal distribution, its uniform one; checked against the
+   values the C++ generator prints). The video output keeps the switch and the table (`SpatialMetalStabilization`, so
+   that they outlive a Metal output) and, before mpv draws each new frame, reads that frame's time as renderer C does on
+   Linux: time-pos, the frame period from container-fps, the target time of `mpv_render_context_get_info` with
+   `MPV_RENDER_PARAM_NEXT_FRAME_INFO` (a new `nextFrameTargetTime()` of TextureSW and TextureHW) and `mpv_get_time_us`,
+   through the frame clock; where mpv gives no target time, time-pos as it is. TextureHW's `nextFrameTargetTime()` makes
+   its CGL context current around `mpv_render_context_get_info` and releases it after (`defer`), as libmpv's `render.h`
+   asks of every `mpv_render_*` call on its OpenGL backend: it runs on the output's worker thread before
+   `texture.render`, inside `SafeResizableTexture`'s lock and outside any other CGL scope, as `render`, `initMPV` and
+   `disposeMPV` do on the same thread, so it neither nests nor races (added after the lot's audit, its note 1). A frame
+   drawn again (a view, the switch, a probe) keeps its time; one drawn before the table came takes time-pos. The Metal
+   stitch of patch 22 draws with `uStabilize` 1 and that frame's `uCorrection` (the stitches only, as renderer C: an
+   equirectangular view is never turned). `ProjectionStats` gains renderer C's `stabilizedFrames`, `frameTime` and
+   `stabilizing`, and on macOS `clockFrames` and `clockTargets` (the new frames timed, and those mpv gave a target time
+   with). In Dart, `PluginRenderer.stabilizationSupported` is true on macOS (and false on the web, read from `kIsWeb`
+   before dart:io's `Platform`), and `stabilizationSupportedOn(TargetPlatform)` gives the same rule for a system the
+   caller names (the app's gate asks it of `defaultTargetPlatform`, so its test tells the three systems apart wherever
+   it runs). Checked in CI: the Swift port's test on both macOS runners; two new fixtures of the stitch comparison carry
+   a correction (an X3 side by side file turned 90 degrees about the view's y axis, a GoPro MAX file turned 25 degrees
+   about an oblique axis), drawn by renderer C on llvmpipe (`stitch_reference.cc` turns them with
+   `stabilization::Table`) and by the Metal port, picture against picture; on Metal, the turned X3 at yaw Y is the plain
+   one at Y - 90, the correction follows the frame's time and the switch, and an equirectangular view with a table
+   counts no stabilised view. Not tried on a Mac with a real GPU, nor with a real camera's file and its motion track on
+   a Mac.
 
 24. Linux, small parity fixes (`linux/isolated_egl.cc`, `linux/include/media_kit_video/isolated_egl.h`,
    `linux/video_output.cc`, `linux/test/isolated_egl_test.cc`, `example/integration_test/frame_source_test.dart`,
