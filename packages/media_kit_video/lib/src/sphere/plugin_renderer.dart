@@ -540,8 +540,12 @@ class PluginRenderer {
   /// Windows, Linux, and macOS since patch 23 (the Swift port of stabilization.h, the correction drawn by the Metal port
   /// of the stitches). [stabilizationSupportedOn] gives the same rule for a system the caller names.
   static bool get stabilizationSupported {
+    // kIsWeb first: dart:io's Platform, which [_system] reads, throws on the web
+    if (kIsWeb) {
+      return false;
+    }
     final system = _system;
-    return !kIsWeb && system != null && stabilizationSupportedOn(system);
+    return system != null && stabilizationSupportedOn(system);
   }
 
   /// [stabilizationSupported] on [platform]: the app's gate asks it of defaultTargetPlatform, which its tests set, so
