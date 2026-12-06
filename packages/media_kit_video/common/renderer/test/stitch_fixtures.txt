@@ -1,0 +1,195 @@
+# Written by test/sphere/stitch_fixtures_test.dart from common/renderer/test/stitch_fixtures/*.json:
+# what PluginProjection.raw makes of each rawProjection, as the plugin receives it. Do not edit by hand.
+# view NAME YAW PITCH FOV SHARP WIDTH HEIGHT
+# fixture NAME, then kind, tracks, enabled, frame WIDTH HEIGHT, uniform NAME VALUES..., correction W X Y Z (a fixture turned by a stabilisation correction, patch 23), end
+view ahead 0 0 90 1 480 270
+view right 90 0 90 1 480 270
+view behind 180 0 90 1 480 270
+view left-up -90 30 100 1 480 270
+view down 45 -60 90 1 480 270
+view zenith 0 85 90 1 480 270
+view moving 30 10 90 0 480 270
+view shrunk -150 -20 110 1 240 136
+fixture gopro-max-eac-one-track
+kind 2
+tracks 1
+enabled 1 0
+frame 832 256
+uniform uEac 256 144 32 288
+uniform uEacRight 544
+uniform uFace0 0 0 -1 0 -1 0 1 0 0
+uniform uFace1 1 0 0 0 -1 0 0 0 1
+uniform uFace2 0 0 1 0 -1 0 -1 0 0
+uniform uFace3 0 -1 0 0 0 -1 -1 0 0
+uniform uFace4 0 -1 0 1 0 0 0 0 -1
+uniform uFace5 0 -1 0 0 0 1 1 0 0
+uniform uFaceSlot0 0 0
+uniform uFaceSlot1 0 1
+uniform uFaceSlot2 0 2
+uniform uFaceSlot3 1 0
+uniform uFaceSlot4 1 1
+uniform uFaceSlot5 1 2
+uniform uTrackSize 832 256
+uniform uViewToCamera 0 1 0 1 0 0 0 0 1
+end
+fixture gopro-max-eac-stacked-tilted
+kind 2
+tracks 2
+enabled 1 1
+frame 1664 256
+uniform uEac 256 144 32 288
+uniform uEacRight 544
+uniform uFace0 0 0 -1 0 -1 0 1 0 0
+uniform uFace1 1 0 0 0 -1 0 0 0 1
+uniform uFace2 0 0 1 0 -1 0 -1 0 0
+uniform uFace3 0 -1 0 0 0 -1 -1 0 0
+uniform uFace4 0 -1 0 1 0 0 0 0 -1
+uniform uFace5 0 -1 0 0 0 1 1 0 0
+uniform uFaceSlot0 0 0
+uniform uFaceSlot1 0 1
+uniform uFaceSlot2 0 2
+uniform uFaceSlot3 1 0
+uniform uFaceSlot4 1 1
+uniform uFaceSlot5 1 2
+uniform uTrackSize 832 256
+uniform uViewToCamera 0 1 0 1 0 0 0 0 1
+correction 0.9762960071199334 0.088361102378889 0.176722204757778 -0.088361102378889
+end
+fixture gopro-max-eac-stacked
+kind 2
+tracks 2
+enabled 1 1
+frame 1664 256
+uniform uEac 256 144 32 288
+uniform uEacRight 544
+uniform uFace0 0 0 -1 0 -1 0 1 0 0
+uniform uFace1 1 0 0 0 -1 0 0 0 1
+uniform uFace2 0 0 1 0 -1 0 -1 0 0
+uniform uFace3 0 -1 0 0 0 -1 -1 0 0
+uniform uFace4 0 -1 0 1 0 0 0 0 -1
+uniform uFace5 0 -1 0 0 0 1 1 0 0
+uniform uFaceSlot0 0 0
+uniform uFaceSlot1 0 1
+uniform uFaceSlot2 0 2
+uniform uFaceSlot3 1 0
+uniform uFaceSlot4 1 1
+uniform uFaceSlot5 1 2
+uniform uTrackSize 832 256
+uniform uViewToCamera 0 1 0 1 0 0 0 0 1
+end
+fixture insta360-equidistant-two-files-stacked
+kind 1
+tracks 1
+enabled 1 1
+frame 768 384
+uniform uEquidistantFocal0 107.41590952869052
+uniform uEquidistantFocal1 107.11649287741807
+uniform uIntr0 0 0 191.0083871 194.14322581
+uniform uIntr1 0 0 192.60838709999996 193.54903226
+uniform uK0 0 0 0 0
+uniform uK1 0 0 0 0
+uniform uModel 1
+uniform uRegion0 0 0 0.5 1
+uniform uRegion1 0.5 0 0.5 1
+uniform uSquare 384
+uniform uTexOf0 0
+uniform uTexOf1 0
+uniform uTheta 1.7453292519943295 1.4835298641951802 1.6580627893946132
+uniform uViewToLens0 -0.99996426 -0.00816803 0.00218166 -0.00817452 0.99996213 -0.0029845 -0.0021572 -0.00300223 -0.99999317
+uniform uViewToLens1 0.99995602 0.00937228 0.00034907 -0.0093722 0.99995605 -0.00022689 -0.00035118 0.00022361 0.99999991
+uniform uX0 0 0 0 0
+uniform uX1 0 0 0 0
+end
+fixture osmo360-kb-one-lens
+kind 1
+tracks 1
+enabled 1 0
+frame 384 384
+uniform uEquidistantFocal0 0
+uniform uEquidistantFocal1 0
+uniform uIntr0 104.73 104.73 191.29 191.84
+uniform uIntr1 104.73 104.73 191.28999999999996 191.84
+uniform uK0 0.06586 -0.01104 0.009376 -0.006463
+uniform uK1 0.06586 -0.01104 0.009376 -0.006463
+uniform uModel 2
+uniform uRegion0 0 0 1 1
+uniform uRegion1 0 0 1 1
+uniform uSquare 384
+uniform uTexOf0 0
+uniform uTexOf1 1
+uniform uTheta 1.6406094968746698 1.5184364492350666 1.6231562043547263
+uniform uViewToLens0 -1 0 0 0 1 0 0 0 -1
+uniform uViewToLens1 1 0 0 0 1 0 0 0 1
+uniform uX0 0.0009427 0 0 0
+uniform uX1 0.0009427 0 0 0
+end
+fixture osmo360-kb-stacked
+kind 1
+tracks 1
+enabled 1 1
+frame 768 384
+uniform uEquidistantFocal0 0
+uniform uEquidistantFocal1 0
+uniform uIntr0 104.73 104.73 191.29 191.84
+uniform uIntr1 104.73 104.73 191.28999999999996 191.84
+uniform uK0 0.06586 -0.01104 0.009376 -0.006463
+uniform uK1 0.06586 -0.01104 0.009376 -0.006463
+uniform uModel 2
+uniform uRegion0 0 0 0.5 1
+uniform uRegion1 0.5 0 0.5 1
+uniform uSquare 384
+uniform uTexOf0 0
+uniform uTexOf1 0
+uniform uTheta 1.6406094968746698 1.5184364492350666 1.6231562043547263
+uniform uViewToLens0 -1 0 0 0 1 0 0 0 -1
+uniform uViewToLens1 1 0 0 0 1 0 0 0 1
+uniform uX0 0.0009427 0 0 0
+uniform uX1 0.0009427 0 0 0
+end
+fixture x3-mei-sbs-turned
+kind 1
+tracks 1
+enabled 1 1
+frame 1024 512
+uniform uEquidistantFocal0 0
+uniform uEquidistantFocal1 0
+uniform uIntr0 397.824 397.824 256 256
+uniform uIntr1 397.824 397.824 256 256
+uniform uK0 0.39 1.28 -3.94 0
+uniform uK1 0.39 1.28 -3.94 0
+uniform uModel 0
+uniform uRegion0 0 0 0.25 1
+uniform uRegion1 0.75 0 0.25 1
+uniform uSquare 512
+uniform uTexOf0 0
+uniform uTexOf1 0
+uniform uTheta 1.7453292519943295 1.4835298641951802 1.6580627893946132
+uniform uViewToLens0 -1 0 0 0 1 0 0 0 -1
+uniform uViewToLens1 1 0 0 0 1 0 0 0 1
+uniform uX0 0 1.948 0 0
+uniform uX1 0 1.948 0 0
+correction 0.7071067811865476 0 0.7071067811865476 0
+end
+fixture x3-mei-sbs
+kind 1
+tracks 1
+enabled 1 1
+frame 1024 512
+uniform uEquidistantFocal0 0
+uniform uEquidistantFocal1 0
+uniform uIntr0 397.824 397.824 256 256
+uniform uIntr1 397.824 397.824 256 256
+uniform uK0 0.39 1.28 -3.94 0
+uniform uK1 0.39 1.28 -3.94 0
+uniform uModel 0
+uniform uRegion0 0 0 0.25 1
+uniform uRegion1 0.75 0 0.25 1
+uniform uSquare 512
+uniform uTexOf0 0
+uniform uTexOf1 0
+uniform uTheta 1.7453292519943295 1.4835298641951802 1.6580627893946132
+uniform uViewToLens0 -1 0 0 0 1 0 0 0 -1
+uniform uViewToLens1 1 0 0 0 1 0 0 0 1
+uniform uX0 0 1.948 0 0
+uniform uX1 0 1.948 0 0
+end

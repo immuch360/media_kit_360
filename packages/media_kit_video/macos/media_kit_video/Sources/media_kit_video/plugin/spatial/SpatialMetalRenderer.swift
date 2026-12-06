@@ -8,6 +8,9 @@
 // frames, then the synthesis draws the view, letterboxed. When a pass cannot be made, the left eye is drawn as it is.
 // Immuch360, patch 20: renderer C's 360 view on macOS is the viewport pass alone on the eye a projection names, over the
 // part of the sphere it covers, made without the Spatial passes (make(device:projectionOnly:)).
+// Immuch360, patch 22: renderer C's stitches of the raw 360 cameras ([stitch], kinds 1 and 2) are drawn from the frame
+// straight into the output by the Metal port of their GLSL (ProjectionShaders.metal), whose library and pipelines are
+// made the first time a stitch is set up (prepareStitch).
 // No FlutterMacOS here: the test of the passes (macos/test/spatial) builds this file with swiftc alone.
 
 import CoreGraphics
@@ -180,6 +183,16 @@ final class SpatialMetalRenderer {
   var adaptiveQuality = true
   /// The disparity map of the left eye instead of the view
   var showDisparity = false
+  /// Immuch360, patch 22: renderer C's stitch of a raw 360 frame (a fisheye pair, the EAC pair of a GoPro), drawn
+  /// instead of any other pass; nil for the other projections
+  var stitch: SpatialMetalStitch? {
+    didSet {
+      if stitch != oldValue { stitchBase = stitch?.baseUniforms() }
+    }
+  }
+  /// Immuch360, patch 23: the stabilisation of the frame drawn, uCorrection's nine values column major (K^T of the
+  /// frame's correction, stabilization.h), nil for none; the stitches only, as renderer C
+  var correction: [Float]?
 
   /// Whether every pass was made: false shows the left eye only
   let stereoAvailable: Bool
@@ -188,7 +201,7 @@ final class SpatialMetalRenderer {
   /// The device's name, for the stats ("Apple M2", "Apple Paravirtual device")
   var deviceName: String { device.name }
   /// The pipelines made, by the name of their function
-  let pipelineNames: [String]
+  private(set) var pipelineNames: [String]
   /// Texels of the frame per pixel of the view at its centre, at the last draw of a view (renderer C's
   /// uTexelsPerPixel), 0 before
   private(set) var texelsPerPixel: Float = 0
@@ -211,6 +224,13 @@ final class SpatialMetalRenderer {
   private let consistencyPipeline: MTLComputePipelineState?
   private let blurPipeline: MTLComputePipelineState?
   private let temporalPipeline: MTLComputePipelineState?
+
+  // The stitches (patch 22): the fixed part of the uniforms of [stitch], the library of ProjectionShaders.metal and a
+  // pipeline per kind, made once; what could not be made, per kind
+  private var stitchBase: SpatialMetalStitchUniforms?
+  private var stitchLibrary: MTLLibrary?
+  private var stitchPipelines: [Int: MTLRenderPipelineState] = [:]
+  private var stitchProblems: [Int: String] = [:]
 
   private var maps: SpatialMetalMaps?
   private var eyeViewports: (left: MTLTexture, right: MTLTexture)?
@@ -382,6 +402,9 @@ final class SpatialMetalRenderer {
     guard target.width > 0, target.height > 0, let commandBuffer = commandQueue.makeCommandBuffer() else {
       return false
     }
+    if let stitch, stitch.kind == 1 || stitch.kind == 2 {
+      return drawStitch(commandBuffer, source: source, target: target, kind: stitch.kind)
+    }
 
     let eyes = Self.eyeRects(for: layout)
     let stereo = eyes.stereo && stereoAvailable
@@ -495,6 +518,119 @@ final class SpatialMetalRenderer {
       encoder.setFragmentTexture(leftTexture, index: 0)
       encoder.setFragmentBytes(&rect, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
     }
+    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    encoder.endEncoding()
+    commandBuffer.commit()
+    // Flutter reads the output as soon as the frame is said available: the GPU must be done with it
+    commandBuffer.waitUntilCompleted()
+    if commandBuffer.status == .error {
+      return false
+    }
+    let milliseconds = (commandBuffer.gpuEndTime - commandBuffer.gpuStartTime) * 1000
+    if milliseconds.isFinite, milliseconds > 0 {
+      gpuTimeSum += milliseconds
+      gpuTimeCount += 1
+    }
+    counters.draws += 1
+    return true
+  }
+
+  // MARK: - The stitches of renderer C (patch 22)
+
+  /// Makes the pipeline of stitch [kind] (1 or 2) if it is not made yet: nil when it is ready, else why it cannot be.
+  /// The library of ProjectionShaders.metal is compiled without fast math, as GLSL ES computes its highp floats.
+  func prepareStitch(kind: Int) -> String? {
+    if stitchPipelines[kind] != nil {
+      return nil
+    }
+    if let problem = stitchProblems[kind] {
+      return problem
+    }
+    let fragment: String
+    switch kind {
+    case 1: fragment = "projectionFisheyeFragment"
+    case 2: fragment = "projectionEacFragment"
+    default: return "Metal: no stitch of kind \(kind)"
+    }
+    if stitchLibrary == nil {
+      let options = MTLCompileOptions()
+      if #available(macOS 15.0, *) {
+        options.mathMode = .safe
+      } else {
+        options.fastMathEnabled = false
+      }
+      do {
+        stitchLibrary = try device.makeLibrary(source: ProjectionMetalShaders.source, options: options)
+      } catch {
+        let problem = "Metal: the stitch shaders do not compile: \(error)"
+        stitchProblems[kind] = problem
+        return problem
+      }
+    }
+    guard let library = stitchLibrary, let vertexFunction = library.makeFunction(name: "projectionVertex"),
+      let fragmentFunction = library.makeFunction(name: fragment)
+    else {
+      let problem = "Metal: no function \(fragment)"
+      stitchProblems[kind] = problem
+      return problem
+    }
+    let descriptor = MTLRenderPipelineDescriptor()
+    descriptor.vertexFunction = vertexFunction
+    descriptor.fragmentFunction = fragmentFunction
+    descriptor.colorAttachments[0].pixelFormat = Self.pixelFormat
+    do {
+      stitchPipelines[kind] = try device.makeRenderPipelineState(descriptor: descriptor)
+      pipelineNames.append(fragment)
+      return nil
+    } catch {
+      let problem = "Metal: \(fragment): \(error)"
+      stitchProblems[kind] = problem
+      return problem
+    }
+  }
+
+  /// The view of the stitch through renderer C's pass: the whole output, black where no lens or face sees, the view's
+  /// uniforms of projection_view.h and uTexelsPerPixel as renderer C computes it for a stitch (the frame's width is
+  /// the whole sphere's)
+  private func drawStitch(_ commandBuffer: MTLCommandBuffer, source: MTLTexture, target: MTLTexture, kind: Int) -> Bool {
+    guard prepareStitch(kind: kind) == nil, let pipeline = stitchPipelines[kind], var uniforms = stitchBase else {
+      return false
+    }
+    let view = SpatialMetalStitch.viewUniforms(
+      yawDegrees: yawDegrees, pitchDegrees: pitchDegrees, fovDegrees: fovDegrees, width: target.width,
+      height: target.height)
+    let texels = Float(Double(source.width) / (2 * Double.pi) / view.pixelsPerRadian)
+    texelsPerPixel = texels
+    uniforms.uViewToSphere = view.viewToSphere
+    uniforms.uTanFov = view.tanFov
+    uniforms.view = SIMD4<Float>(sharp ? 1 : 0, texels, Float(target.width), Float(target.height))
+    // The stabilisation of the frame (patch 23): identity when there is none, as renderer C
+    if let correction, correction.count == 9 {
+      uniforms.stabilize = SIMD4<Float>(1, 0, 0, 0)
+      uniforms.uCorrection = simd_float3x3(
+        columns: (
+          SIMD3(correction[0], correction[1], correction[2]), SIMD3(correction[3], correction[4], correction[5]),
+          SIMD3(correction[6], correction[7], correction[8])
+        ))
+    } else {
+      uniforms.stabilize = SIMD4<Float>(0, 0, 0, 0)
+      uniforms.uCorrection = matrix_identity_float3x3
+    }
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = target
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].storeAction = .store
+    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+    guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+      return false
+    }
+    encoder.setViewport(
+      MTLViewport(originX: 0, originY: 0, width: Double(target.width), height: Double(target.height), znear: 0, zfar: 1))
+    encoder.setRenderPipelineState(pipeline)
+    // Stream 1 in a texture of its own is the pair of players of Windows: here the frame again, never read
+    encoder.setFragmentTexture(source, index: 0)
+    encoder.setFragmentTexture(source, index: 1)
+    encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SpatialMetalStitchUniforms>.stride, index: 0)
     encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     encoder.endEncoding()
     commandBuffer.commit()

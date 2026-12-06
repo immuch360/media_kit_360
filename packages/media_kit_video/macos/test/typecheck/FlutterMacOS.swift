@@ -24,9 +24,19 @@ public typealias FlutterResult = (Any?) -> Void
 
 public let FlutterMethodNotImplemented: NSObject = NSObject()
 
-// A typed list of the standard codec (Float64List, ...): its bytes (patch 20 reads SetProjection's rectangles)
+// A typed list of the standard codec (Float64List, ...): its bytes and its element type (patch 20 reads
+// SetProjection's rectangles, patch 22 the uniforms of the stitches)
+@objc public enum FlutterStandardDataType: Int {
+  case uInt8
+  case int32
+  case int64
+  case float32
+  case float64
+}
+
 open class FlutterStandardTypedData: NSObject {
   open var data: Data { Data() }
+  open var type: FlutterStandardDataType { .uInt8 }
 }
 
 open class FlutterMethodCall: NSObject {

@@ -79,6 +79,14 @@ public class VideoOutputManager: NSObject {
     videoOutput.setProjection(arguments, completion: completion)
   }
 
+  // Immuch360 (IMMUCH360-NOTE.md, patch 23): the stabilisation of a raw 360 video drawn by renderer C's stitches
+  public func setStabilization(handle: Int64, arguments: [String: Any]) -> [String: Any] {
+    guard let videoOutput = self.videoOutputs[handle] else {
+      return ["ok": false, "reason": "no video output"]
+    }
+    return videoOutput.setStabilization(arguments)
+  }
+
   public func projectionStats(handle: Int64, probe: Bool) -> [String: Any]? {
     return self.videoOutputs[handle]?.projectionStats(probe: probe)
   }

@@ -69,6 +69,22 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
     return Unmanaged.passRetained(textureContext!.pixelBuffer)
   }
 
+  // Immuch360 (IMMUCH360-NOTE.md, patch 23): the target time of the frame mpv draws next, for the frame clock of the
+  // stabilisation (SpatialMetalStabilization); 0 when mpv gives none
+  public func nextFrameTargetTime() -> Int64 {
+    guard let renderContext else {
+      return 0
+    }
+    var info = mpv_render_frame_info(flags: 0, target_time: 0)
+    let status = withUnsafeMutablePointer(to: &info) { pointer in
+      mpv_render_context_get_info(
+        renderContext,
+        mpv_render_param(type: MPV_RENDER_PARAM_NEXT_FRAME_INFO, data: UnsafeMutableRawPointer(pointer))
+      )
+    }
+    return status >= 0 ? info.target_time : 0
+  }
+
   private func initMPV() {
     CGLSetCurrentContext(context)
     defer {

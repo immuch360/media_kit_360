@@ -1,0 +1,131 @@
+{
+  "note": "Insta360 split pair (two files), equidistant model (the V1 string of a real X3 at 384), stacked by hstack",
+  "frame": [
+    768,
+    384
+  ],
+  "streamsEnabled": [
+    true,
+    true
+  ],
+  "streamsInFrame": 1,
+  "rawProjection": {
+    "version": 2,
+    "kind": "dualFisheye",
+    "layout": "twoFiles",
+    "camera": "Insta360 X3",
+    "frameWidth": 768,
+    "frameHeight": 384,
+    "tracks": [
+      {
+        "file": 0,
+        "videoTrack": 0,
+        "trackId": null,
+        "width": 384,
+        "height": 384,
+        "codec": null,
+        "codecs": null,
+        "bitDepth": null
+      },
+      {
+        "file": 1,
+        "videoTrack": 0,
+        "trackId": null,
+        "width": 384,
+        "height": 384,
+        "codec": null,
+        "codecs": null,
+        "bitDepth": null
+      }
+    ],
+    "secondUrl": "file:///VID_10_.insv",
+    "secondFallbackUrl": null,
+    "trackOrder": [
+      0,
+      1
+    ],
+    "trackOrderSource": "fileName",
+    "calibrationSource": "file",
+    "gravitySource": "none",
+    "model": "equidistant",
+    "canvasSquare": 384.0,
+    "downBody": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "maxTheta": 100.0,
+    "blendStart": 85.0,
+    "blendEnd": 95.0,
+    "lenses": [
+      {
+        "texture": 0,
+        "region": [
+          0.0,
+          0.0,
+          0.5,
+          1.0
+        ],
+        "cx": 191.0083871,
+        "cy": 194.14322581,
+        "k1": 0.0,
+        "k2": 0.0,
+        "k3": 0.0,
+        "k4": 0.0,
+        "k5": 0.0,
+        "p1": 0.0,
+        "p2": 0.0,
+        "radius": 187.47612903,
+        "radiusTheta": 100.0,
+        "yaw": 0.171,
+        "pitch": 0.125,
+        "roll": 89.532,
+        "viewToLens": [
+          -0.99996426,
+          -0.00817452,
+          -0.0021572,
+          -0.00816803,
+          0.99996213,
+          -0.00300223,
+          0.00218166,
+          -0.0029845,
+          -0.99999317
+        ]
+      },
+      {
+        "texture": 0,
+        "region": [
+          0.5,
+          0.0,
+          0.5,
+          1.0
+        ],
+        "cx": 576.6083871,
+        "cy": 193.54903226,
+        "k1": 0.0,
+        "k2": 0.0,
+        "k3": 0.0,
+        "k4": 0.0,
+        "k5": 0.0,
+        "p1": 0.0,
+        "p2": 0.0,
+        "radius": 186.95354839,
+        "radiusTheta": 100.0,
+        "yaw": -0.013,
+        "pitch": -0.02,
+        "roll": 89.463,
+        "viewToLens": [
+          0.99995602,
+          -0.0093722,
+          -0.00035118,
+          0.00937228,
+          0.99995605,
+          0.00022361,
+          0.00034907,
+          -0.00022689,
+          0.99999991
+        ]
+      }
+    ]
+  }
+}

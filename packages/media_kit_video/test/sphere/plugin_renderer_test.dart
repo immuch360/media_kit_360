@@ -17,6 +17,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Size;
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit_video/sphere.dart';
 
@@ -297,15 +298,28 @@ void main() {
     expect([for (final kind in ProjectionKind.values) kind.code], [0, 1, 2, 4]);
   });
 
-  test('renderer C on Windows, Linux and macOS (patch 20: its 360 view in Metal); the stitches and the stabilisation '
-      'of raw files on Windows and Linux, two players for one raw file on Windows only', () {
+  test('renderer C on Windows, Linux and macOS (patch 20: its 360 view in Metal); the stitches of raw files there too '
+      '(patch 22: in Metal on macOS), and their stabilisation (patch 23: in Metal on macOS); two players for one raw '
+      'file on Windows only', () {
     expect(PluginRenderer.supported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
-    expect(PluginRenderer.stitchSupported, Platform.isWindows || Platform.isLinux);
-    expect(PluginRenderer.stabilizationSupported, Platform.isWindows || Platform.isLinux);
+    expect(PluginRenderer.stitchSupported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    expect(PluginRenderer.stabilizationSupported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     expect(PluginRenderer.pairingSupported, Platform.isWindows);
     if (Platform.isMacOS) {
       expect(PluginRenderer.supported, isTrue);
-      expect(PluginRenderer.stitchSupported, isFalse);
+      expect(PluginRenderer.stitchSupported, isTrue);
+      expect(PluginRenderer.stabilizationSupported, isTrue);
+    }
+  });
+
+  test('the stabilisation of raw files for a system named, wherever the test runs: the three computers (patch 23: '
+      'macOS in Metal), no phone', () {
+    for (final platform in TargetPlatform.values) {
+      expect(
+        PluginRenderer.stabilizationSupportedOn(platform),
+        platform == TargetPlatform.windows || platform == TargetPlatform.linux || platform == TargetPlatform.macOS,
+        reason: platform.name,
+      );
     }
   });
 

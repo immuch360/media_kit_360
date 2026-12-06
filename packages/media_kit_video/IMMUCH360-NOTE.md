@@ -597,3 +597,73 @@ mismatch on a hybrid GPU machine.
    app's test of the passes in a built app, plays a side by side clip in the example built for Linux on Xvfb, through
    `SetSpatial`, and checks the views at p = 0, 1 and 0.5 on the middle row, the settling of the paused frame, the
    disparity map and a VR180 eye. Not tried on NVIDIA's EGL, nor on a Wayland desktop, by the CI.
+
+22. macOS, renderer C's stitches of the raw 360 cameras in Metal (`macos/spatial/ProjectionShaders.metal` and
+   `embed_shaders.py`; `macos/media_kit_video/Sources/media_kit_video/plugin/spatial/`: `ProjectionMetalShaders.swift`,
+   `SpatialMetalStitch.swift`, `ProjectionArguments.swift`, `SpatialMetalRenderer.swift`, `SpatialMetalOutput.swift`;
+   `plugin/common/VideoOutput.swift`, `MediaKitVideoPlugin.swift`; `macos/test/spatial/main.swift`,
+   `macos/test/typecheck/FlutterMacOS.swift`; `linux/test/stitch_reference.cc`, `common/renderer/test/stitch_fixtures`;
+   `lib/src/sphere/plugin_renderer.dart`; 6 December 2026; Immuch360 desktop parity plan, lot S2). `SetProjection`
+   with kind 1 (a fisheye pair: Mei, equidistant, Kannala-Brandt) or 2 (the two EAC tracks of a GoPro .360) is drawn
+   on macOS by a line by line port of renderer C's GLSL (`kFragmentCommon`, `kFragmentStreams`, `kFragmentFisheye`,
+   `kFragmentEac`, `kFragmentMain` of `projection_shaders.h`) to the Metal Shading Language, from mpv's frame straight
+   into the output, as renderer C draws from its intermediate texture: the same names, constants and steps, the
+   frame sampled as renderer C samples it (linear, repeating across, clamped at the poles), Catmull-Rom at rest and the
+   four reads where the view shrinks the frame, black where no lens or face sees. The uniforms come by the names the
+   Dart sends (`uViewToLens0`, `uIntr0`, `uK0`, `uRegion0`, `uFace0`, `uFaceSlot0`, `uEac`, `uTrackSize`, ...), each
+   set only when its list has the size of its type, as `glUniform*` refuses another; they go to the pass in one buffer
+   (`SpatialMetalStitchUniforms`, laid out as the Metal structure, which the test checks field by field). `tracks`
+   (streams side by side in the frame: 2 once lavfi-complex stacked two tracks) and `streamsEnabled` (one lens mode,
+   the other half of the sphere black) are read; two players for one raw file (`partnerStream`, `secondary`) are
+   Windows only and stay answered not ok, as the flat film of the headset view (kind 4) and `SetStabilization`. The
+   library of the stitches is compiled without fast math the first time a stitch is set up, a pipeline per kind; one
+   that cannot be made answers not ok with the reason. The frame mpv draws is never wider than the device takes
+   (16384 on an Apple GPU of family 3 and later and on the Mac family 2, else 8192, as renderer C caps its texture at
+   `GL_MAX_TEXTURE_SIZE`): a frame too wide comes smaller, not black. `ProjectionStats` gains `kind`; a stitch's
+   texels per pixel are renderer C's (the frame's width is the whole sphere). `SetProjection`'s typed lists are now
+   read by their element type (`FlutterStandardTypedData.type`: a Float64List or Float32List as doubles, an Int32List
+   or Int64List as whole numbers, a Uint8List left as it is), in the nested map of the uniforms too; until now any
+   list whose size was a multiple of 8 bytes became doubles. In Dart, `PluginRenderer.stitchSupported` is true on
+   macOS; `stabilizationSupported` stays Windows and Linux (it followed `stitchSupported`). Checked in CI: a new job
+   draws every fixture of `common/renderer/test/stitch_fixtures.txt` (the rawProjection JSONs the Immuch360 app sends
+   for an X3 side by side file, a DJI Osmo 360 file of two tracks stacked and one lens alone, an Insta360 split pair
+   of the equidistant model stacked, a GoPro MAX file stacked and one track alone, written by the app's own plans and
+   turned into uniforms by `test/sphere/stitch_fixtures_test.dart`) at eight views with renderer C as the Linux plugin
+   builds it, on Mesa's llvmpipe (`linux/test/stitch_reference.cc`); the macOS jobs (arm64 and Intel, both an "Apple
+   Paravirtual device") draw the same frames and views through the Metal port and compare picture with picture, both
+   kept as artifacts. Not tried on a Mac with a real GPU, nor with a real camera's file on a Mac.
+
+23. macOS, renderer C's stabilisation of the raw 360 videos in Metal (`macos/media_kit_video/Sources/media_kit_video/
+   plugin/spatial/`: `Stabilization.swift`, `SpatialMetalStabilization.swift`, `SpatialMetalOutput.swift`,
+   `SpatialMetalRenderer.swift`, `SpatialMetalStitch.swift`; `plugin/common/VideoOutput.swift`,
+   `VideoOutputManager.swift`, `MediaKitVideoPlugin.swift`, `ResizableTextureProtocol.swift`,
+   `SafeResizableTexture.swift`, `TextureSW.swift`;
+   `plugin/TextureHW.swift`; `macos/test/stabilization/main.swift`, `macos/test/spatial/main.swift`;
+   `linux/test/stitch_reference.cc`, `common/renderer/test/stitch_fixtures`, `test/sphere/stitch_fixtures_test.dart`;
+   `lib/src/sphere/plugin_renderer.dart`; 6 December 2026; Immuch360 desktop parity plan, lot S3. Numbered 23: lot F1
+   of the same plan numbered its own change 22 too, and whoever merges both renumbers that one). The stabilisation of
+   patch 14 on macOS. `VideoOutputManager.SetStabilization` takes the arguments and gives the answers of Windows and
+   Linux (handle, enabled, and with "table" true a table of times in microseconds and four values a frame, none
+   removing it; refused with renderer C's reasons: no frame, the wrong number of values, times that do not rise, a
+   correction that is no rotation). `Stabilization.swift` is a port of `common/renderer/stabilization.h` to Swift (the
+   table, its slerp between frames, uCorrection = K^T column major, the frame clock), with the same steps, constants
+   and refusals; `macos/test/stabilization/main.swift` runs the checks of `common/renderer/test/stabilization_test.cc`
+   with its test vectors, the 50 random rotations included (the generators of libstdc++ written out: mt19937 seeded with
+   14, its polar normal distribution, its uniform one; checked against the values the C++ generator prints). The video
+   output keeps the switch and the table (`SpatialMetalStabilization`, so that they outlive a Metal output) and, before
+   mpv draws each new frame, reads that frame's time as renderer C does on Linux: time-pos, the frame period from
+   container-fps, the target time of `mpv_render_context_get_info` with `MPV_RENDER_PARAM_NEXT_FRAME_INFO` (a new
+   `nextFrameTargetTime()` of TextureSW and TextureHW) and `mpv_get_time_us`, through the frame clock; where mpv gives
+   no target time, time-pos as it is. A frame drawn again (a view, the switch, a probe) keeps its time; one drawn before
+   the table came takes time-pos. The Metal stitch of patch 22 draws with `uStabilize` 1 and that frame's `uCorrection`
+   (the stitches only, as renderer C: an equirectangular view is never turned). `ProjectionStats` gains renderer C's
+   `stabilizedFrames`, `frameTime` and `stabilizing`, and on macOS `clockFrames` and `clockTargets` (the new frames
+   timed, and those mpv gave a target time with). In Dart, `PluginRenderer.stabilizationSupported` is true on macOS, and
+   `stabilizationSupportedOn(TargetPlatform)` gives the same rule for a system the caller names (the app's gate asks it
+   of `defaultTargetPlatform`, so its test tells the three systems apart wherever it runs). Checked in CI: the Swift
+   port's test on both macOS runners; two new fixtures of the stitch comparison carry a correction (an X3 side by side
+   file turned 90 degrees about the view's y axis, a GoPro MAX file turned 25 degrees about an oblique axis), drawn by
+   renderer C on llvmpipe (`stitch_reference.cc` turns them with `stabilization::Table`) and by the Metal port, picture
+   against picture; on Metal, the turned X3 at yaw Y is the plain one at Y - 90, the correction follows the frame's
+   time and the switch, and an equirectangular view with a table counts no stabilised view. Not tried on a Mac with a
+   real GPU, nor with a real camera's file and its motion track on a Mac.

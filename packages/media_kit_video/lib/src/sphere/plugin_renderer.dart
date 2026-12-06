@@ -1,5 +1,6 @@
 // Renderer C of the 360 player on Windows and Linux (decision DP1 of Immuch360 Desktop, 9 October 2026; Linux since
-// patch 19 of IMMUCH360-NOTE.md; its 360 view on macOS in Metal since patch 20): media_kit_video's plugin draws the
+// patch 19 of IMMUCH360-NOTE.md; its 360 view on macOS in Metal since patch 20, its stitches of the raw 360 cameras
+// there since patch 22): media_kit_video's plugin draws the
 // view itself. mpv draws each frame, as for a flat video, into an intermediate texture of the
 // video's size capped by a tier; one pass of the plugin draws the view from it into the player's texture, the one its
 // VideoController already gives Flutter, so the page keeps the Video widget, the controller and any pool of players.
@@ -527,15 +528,37 @@ class PluginRenderer {
   static bool get supported => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
   /// Where two players may draw one raw file ([setPartner], patch 7): Windows only, where the players' ANGLE contexts
-  /// share their textures. On Linux a raw file of two streams is stacked in one player instead.
+  /// share their textures. On Linux and macOS a raw file of two streams is stacked in one player instead.
   static bool get pairingSupported => !kIsWeb && Platform.isWindows;
 
-  /// Where renderer C stitches raw 360 files ([PluginProjection.raw]: fisheye and EAC pairs): Windows and Linux. On
-  /// macOS a raw projection is answered not ok ("not on this system yet"), and the raw file plays as recorded.
-  static bool get stitchSupported => !kIsWeb && (Platform.isWindows || Platform.isLinux);
+  /// Where renderer C stitches raw 360 files ([PluginProjection.raw]: fisheye and EAC pairs): Windows, Linux, and
+  /// macOS since patch 22 (the Metal port of the stitches of projection_shaders.h; a raw file of two streams is
+  /// stacked in one player there, as on Linux, [pairingSupported] being Windows only).
+  static bool get stitchSupported => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
-  /// Where renderer C stabilises a raw 360 video with its camera's motion ([setStabilization]): where it stitches
-  static bool get stabilizationSupported => stitchSupported;
+  /// Where renderer C stabilises a raw 360 video with its camera's motion ([setStabilization]): wherever it stitches,
+  /// Windows, Linux, and macOS since patch 23 (the Swift port of stabilization.h, the correction drawn by the Metal port
+  /// of the stitches). [stabilizationSupportedOn] gives the same rule for a system the caller names.
+  static bool get stabilizationSupported {
+    final system = _system;
+    return !kIsWeb && system != null && stabilizationSupportedOn(system);
+  }
+
+  /// [stabilizationSupported] on [platform]: the app's gate asks it of defaultTargetPlatform, which its tests set, so
+  /// that a test of the gate tells every system apart wherever it runs
+  static bool stabilizationSupportedOn(TargetPlatform platform) => switch (platform) {
+        TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS => true,
+        _ => false,
+      };
+
+  /// The computer this runs on, null on another system
+  static TargetPlatform? get _system => Platform.isWindows
+      ? TargetPlatform.windows
+      : Platform.isLinux
+          ? TargetPlatform.linux
+          : Platform.isMacOS
+              ? TargetPlatform.macOS
+              : null;
 
   /// The default cap of the output's height, in lines: the render height cap of Immuch360's flat player
   /// ([VideoController.maxOutputHeight] there)
