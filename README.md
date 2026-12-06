@@ -17,9 +17,8 @@ A Flutter app on a computer has no public way to play an immersive video with th
 - **Dart cannot project the video texture.** A Flutter `Texture` is not an input of a `FragmentShader` or of a
   `CustomPainter`, so the view cannot be drawn in Dart from the frames media_kit shows.
 - **mpv's own shader hook costs too much.** A GLSL hook moved with `glsl-shader-opts`, as
-  [mpv360](https://github.com/kasper93/mpv360) does, makes mpv rebuild its passes at every view change. Measured on a
-  laptop with an Intel UHD and an RTX 4060 (below), it dropped to 11 frames a second on the Intel GPU while the view
-  moved, and kept 100 to 200 MB of GPU memory per change on the RTX until the laptop ran out of memory.
+  [mpv360](https://github.com/kasper93/mpv360) does, makes mpv rebuild its passes at every view change, so the picture
+  slows down while the view moves and the GPU memory grows with each change.
 
 ## What it does
 
@@ -33,9 +32,9 @@ The view becomes a uniform of one pass of the plugin, and nothing of mpv changes
    filter is bilinear while the view moves and sharper (Catmull-Rom) once it has rested for 150 ms.
 4. A paused video is redrawn from the frame kept, without any call into mpv.
 5. On Windows the frame and the view are drawn into a back texture, then swapped under the lock Flutter's raster
-   thread takes, so that lock is held for the swap only: 0.01 ms at the 99th percentile. On Linux the same pass runs
-   in the plugin's own OpenGL ES 3.0 context when Flutter asks for the texture, into the texture's framebuffer. On
-   macOS a Metal port of the same shaders draws the view from the frame mpv drew, read in place.
+   thread takes, so that lock is held for the swap only. On Linux the same pass runs in the plugin's own OpenGL ES 3.0
+   context when Flutter asks for the texture, into the texture's framebuffer. On macOS a Metal port of the same
+   shaders draws the view from the frame mpv drew, read in place.
 
 It draws an equirectangular frame (mono, one eye of a stereo frame over under or side by side, the whole sphere or its
 front half for VR180), and it stitches raw dual fisheye videos as they play (Mei, equidistant and Kannala-Brandt lens
@@ -45,30 +44,8 @@ together.
 A raw video can also play stabilised with its camera's own motion track (since 1.1.0). The app gives a table of one
 rotation per frame, keyed on the frame's presentation time, once. The pass turns each frame by its own rotation, so
 the horizon stays level and the shake goes. libmpv's render API gives no time with the frame it draws, so the plugin
-reads mpv's `time-pos` when mpv hands the frame over and checks it against the frame's target display time. Measured
-against frames that carry their index (Windows, this repository's libmpv, ANGLE on an Intel UHD), every frame of
-steady playback, seeks, pauses and speed changes got its own rotation; the misses were the first draws of a file or
-after a seek, one frame off at most.
-
-### What was measured
-
-On 9 October 2026, a Windows 11 laptop with an Intel UHD integrated GPU and an NVIDIA GeForce RTX 4060 Laptop GPU, 16 GB
-of memory, a 2026 libmpv, synthetic equirectangular clips (5.7K H.264 decoded by the processor, 8K HEVC decoded by the
-GPU), the view changing 15 to 60 times a second as a drag does.
-
-| GPU | Clip | Renderer | Frames a second |
-| --- | --- | --- | --- |
-| Intel UHD | 5.7K H.264 | mpv shader hook, view moving | 10.7 to 12.5 |
-| RTX 4060 | 5.7K H.264 | mpv shader hook, view moving | 27.8, 17.8 and 14.8, with 3.8 to 7.4 GB of GPU memory |
-| Intel UHD | 4K H.264 | this plugin, tier 2880 | 30 at rest and while dragging |
-| Intel UHD | 8K HEVC | this plugin, tier 2880 | 29.2 at rest, 28.7 while dragging |
-| Intel UHD | 5.7K H.264 | this plugin, tier 2880 | 27 at rest, 19 while dragging |
-| RTX 4060 | 8K HEVC | this plugin, tier full | 30, no frame dropped, 8 MB more memory after 30 s of dragging |
-| RTX 4060 | 5.7K H.264 | this plugin, tier full | 30, no frame dropped |
-
-The full account, with the two players of a raw file, is in
-[desktop-360-video-renderer.md](https://github.com/freeKC/Immuch360/blob/immuch360/docs/immuch360/desktop-360-video-renderer.md)
-of the Immuch360 repository.
+reads mpv's `time-pos` when mpv hands the frame over and corrects it with the frame's target display time: the
+rotation follows the frames through steady playback, seeks, pauses and speed changes.
 
 ## Use it in your app
 
@@ -164,8 +141,7 @@ The intermediate texture keeps the video's shape, capped by a tier.
 
 `PluginTier.startFor` reads ANGLE's renderer string, or better what DXGI says of the adapter when the app gives it
 through `adapter`: the integrated GPUs of the Intel Core Ultra call themselves "Intel(R) Arc(TM) Graphics", as the
-dedicated Arc cards do. 2880 rather than 4096 on an integrated GPU, since the Intel UHD drew a 5.7K video at 22 frames
-a second at rest at 4096 against 27 at 2880.
+dedicated Arc cards do.
 
 `RendererProbe` measures the playback itself: over its first 5 seconds, paused and buffering time left out, the frames
 drawn against the video's frame rate and the growth of the process's memory, then the memory again during each drag.
@@ -211,7 +187,7 @@ Windows packages are built for x64, as the ANGLE build of `media_kit_libs_window
 | --- | --- |
 | `packages/media_kit_video` | the fork with renderer C (the shared pass under `common/renderer`, the Windows and Linux native code, its Metal port for macOS, the Dart API under `lib/src/sphere`), and fixes for Windows, Linux and macOS; each change is described in its `IMMUCH360-NOTE.md` |
 | `packages/media_kit` | media_kit with the 2026 fixes of upstream's main branch and a Windows COM fix |
-| `packages/media_kit_libs_windows_video` | the Windows libraries: the pinned libmpv, ANGLE, downloads checked by SHA-256 and tried again |
+| `packages/media_kit_libs_windows_video` | the Windows libraries: the pinned libmpv, ANGLE, downloads checked by their SHA-256 and retried after a failure |
 | `packages/media_kit_libs_linux` | switches the Linux plugin on, without upstream's mimalloc download |
 | `example` | the example app for Windows and Linux |
 

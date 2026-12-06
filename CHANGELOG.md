@@ -64,7 +64,7 @@
   rule of the phones: `VideoOutputManager.SetSpatial`, `SetViewpoint`, `SetSpatialDebug`, `SpatialStats`, and
   `lib/src/spatial_output.dart` on the Dart side. Re-landed from the app's October work on patches 14 to 16: in
   `common/renderer`, the equirectangular eye on the view of patch 15. The CI compiles the passes for Linux with g++ and
-  clang, runs the shader test on Mesa's llvmpipe (Linux) and in ANGLE on WARP (Windows).
+  clang, runs the shader test on Mesa (Linux) and in ANGLE (Windows).
 - **The Spatial 2.5D passes on macOS, in Metal (IMMUCH360-NOTE.md, patch 18).** The same calls answered on macOS by
   the renderer of the app's iOS Spatial player and its shaders, drawing from the frame mpv drew (OpenGL or software)
   into a pixel buffer Flutter shows: flat and equirectangular eyes, VR180, the tiers and the adaptive rule, the
@@ -94,7 +94,7 @@
 - **Kind 4, the flat pass, in every build.** `ProjectionKind.flat` and `PluginProjection.flat` draw a flat film
   letterboxed (a stereo film's left eye at its seen shape), so a flat player can keep its normal picture while its
   frame goes to the headset. `ProjectionKind` now carries the plugin's numbers (`code`).
-- **Review of version 1, before any headset session.** An instance lost while the session is not running (IDLE)
+- **Review of version 1.** An instance lost while the session is not running (IDLE)
   is seen by xrPollEvent and ends the view with `runtimeLost`, where the view stayed running before. The view holds
   the players' EGL display (`ANGLESurfaceManager::RetainDisplay` and `ReleaseDisplay`), so the last player going
   during a view no longer terminates it under the view. `XrStop`'s thread no longer holds the plugin: a window
@@ -162,9 +162,9 @@ with its history.
   on Windows, a lost Direct3D device reported to Dart, a texture no longer replaced while Flutter reads it, the first
   texture of a video at the capped size; on Linux, GPU rendering on Flutter 3.38 and later under Wayland and X11 and
   libmpv opened at run time; media_kit's 2026 fixes and the Windows COM fix of media-kit/media-kit#1449.
-- **The libmpv build** `libmpv-windows-20261009-3`, pinned by its SHA-256, and downloads checked by SHA-256 and tried
-  again after a failure.
+- **The libmpv build** `libmpv-windows-20261009-3`, pinned by its SHA-256, and downloads checked by their SHA-256 and
+  retried after a failure.
 - **An example app** for Windows and Linux, and a CI that analyses and tests the packages, builds the example on both
   systems, compiles the passes of renderer C with ANGLE and checks the Linux plugin's EGL context.
 
-On Linux, 360° videos play flat for now (no renderer C there yet), and macOS is not covered by this repository yet.
+This first version draws the view on Windows; Linux has it from 1.4.0, macOS from 1.5.0.
