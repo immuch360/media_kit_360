@@ -75,6 +75,13 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
     guard let renderContext else {
       return 0
     }
+    // The OpenGL context current, as libmpv's render.h asks of every mpv_render_* call on its OpenGL backend (mpv reads
+    // NEXT_FRAME_INFO under its own lock with no GL call, so this is the letter of the API); on the worker thread, as
+    // render, outside its scope
+    CGLSetCurrentContext(context)
+    defer {
+      CGLSetCurrentContext(nil)
+    }
     var info = mpv_render_frame_info(flags: 0, target_time: 0)
     let status = withUnsafeMutablePointer(to: &info) { pointer in
       mpv_render_context_get_info(
