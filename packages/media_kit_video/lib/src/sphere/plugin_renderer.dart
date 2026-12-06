@@ -547,18 +547,18 @@ class PluginRenderer {
   /// [stabilizationSupported] on [platform]: the app's gate asks it of defaultTargetPlatform, which its tests set, so
   /// that a test of the gate tells every system apart wherever it runs
   static bool stabilizationSupportedOn(TargetPlatform platform) => switch (platform) {
-    TargetPlatform.windows || TargetPlatform.linux => true,
-    _ => false,
-  };
+        TargetPlatform.windows || TargetPlatform.linux => true,
+        _ => false,
+      };
 
   /// The computer this runs on, null on another system
   static TargetPlatform? get _system => Platform.isWindows
       ? TargetPlatform.windows
       : Platform.isLinux
-      ? TargetPlatform.linux
-      : Platform.isMacOS
-      ? TargetPlatform.macOS
-      : null;
+          ? TargetPlatform.linux
+          : Platform.isMacOS
+              ? TargetPlatform.macOS
+              : null;
 
   /// The default cap of the output's height, in lines: the render height cap of Immuch360's flat player
   /// ([VideoController.maxOutputHeight] there)
