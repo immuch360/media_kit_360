@@ -217,3 +217,35 @@ const gchar* isolated_egl_texture_sharing_problem(EGLDisplay display,
   glDeleteTextures(2, textures);
   return problem;
 }
+
+EGLContext isolated_egl_context_for(EGLDisplay display,
+                                    EGLConfig config,
+                                    IsolatedEglStep step,
+                                    gpointer data,
+                                    EGLint* version,
+                                    const gchar** reason) {
+  // As video_output_new did since patch 19: ES 2.0 only when no 3.0 context
+  *version = 3;
+  EGLContext context = isolated_egl_create_context_version(display, config, 3);
+  if (context == EGL_NO_CONTEXT) {
+    *version = 2;
+    context = isolated_egl_create_context_version(display, config, 2);
+  }
+  if (context == EGL_NO_CONTEXT) {
+    *reason = "no isolated EGL context";
+    return EGL_NO_CONTEXT;
+  }
+  IsolatedEglSaved saved;
+  EGLint error = EGL_SUCCESS;
+  const gchar* problem = "the isolated EGL context could not be made current";
+  if (isolated_egl_enter(display, context, &saved, &error)) {
+    problem = step(display, context, *version, data);
+  }
+  isolated_egl_leave(display, &saved);
+  if (problem != NULL) {
+    *reason = problem;
+    eglDestroyContext(display, context);
+    return EGL_NO_CONTEXT;
+  }
+  return context;
+}
