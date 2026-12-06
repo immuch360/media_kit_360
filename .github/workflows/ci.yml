@@ -220,6 +220,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" \
             flutter test integration_test/spatial_passes_test.dart -d linux --reporter expanded
 
+      # How mpv hands the Linux plugin its frames (patch 22): ProjectionStats of a flat player says TextureGL with the
+      # isolated EGL context and TextureSW with hardware acceleration turned off, mpv's software path that the app's
+      # sharper picture cannot change (example/integration_test/frame_source_test.dart)
+      - name: The frame path of the Linux plugin in the example on a virtual screen
+        working-directory: example
+        timeout-minutes: 15
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            flutter test integration_test/frame_source_test.dart -d linux --reporter expanded
+
       # The 360 view in the Linux build (patch 19): the example plays a clip coded by direction and a CC0 panorama
       # clip on a virtual screen with Mesa's software renderer, the view is turned by the arrow keys (15 degrees a
       # press) and by a mouse drag, and the screenshots are checked: every pixel shows the direction a sphere seen

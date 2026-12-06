@@ -597,3 +597,33 @@ mismatch on a hybrid GPU machine.
    app's test of the passes in a built app, plays a side by side clip in the example built for Linux on Xvfb, through
    `SetSpatial`, and checks the views at p = 0, 1 and 0.5 on the middle row, the settling of the paused frame, the
    disparity map and a VR180 eye. Not tried on NVIDIA's EGL, nor on a Wayland desktop, by the CI.
+
+22. Linux, small parity fixes (`linux/isolated_egl.cc`, `linux/include/media_kit_video/isolated_egl.h`,
+   `linux/video_output.cc`, `linux/test/isolated_egl_test.cc`, `example/integration_test/frame_source_test.dart`,
+   `lib/src/projection_output.dart`, 6 December 2026; lot F1 of Immuch360's desktop parity plan. Numbered 22 after the
+   20 and 21 of lots S1 and T1; lots S2 and S3, built beside it, may take the same number, to renumber together at the
+   v1.5.0 merge). Three points:
+   - The hardware path of a video output is tried again in OpenGL ES 2.0 when any step of it fails in the 3.0 context
+     (`isolated_egl_context_for`): the context made current, the EGLImage check of patch 10, the texture Flutter shows,
+     mpv's OpenGL render context. Patch 19 asked for ES 3.0 and fell back to 2.0 only when no 3.0 context could be
+     made: a driver that made one and failed a later step sent the video straight to mpv's software path, where build
+     37 of the app would have drawn it with the GPU in ES 2.0. The video then plays as in build 37, and renderer C
+     refuses its ES 2.0 context with its reason, as before. Checked in `linux/test/isolated_egl_test.cc`: a step that
+     goes through in 3.0 keeps the 3.0 context, one that fails in 3.0 is tried again in 2.0, one that fails in both
+     leaves no context and the last reason, each try runs with its context current, and GDK's context is current again
+     after each.
+   - `VideoOutputManager.ProjectionStats` tells `frameSource` on Linux, with or without a projection, in the words of
+     the macOS plugin (patch 20): `TextureGL` for mpv's OpenGL renderer in the isolated context, `TextureSW` for mpv's
+     software render API (no usable EGL context, or hardware acceleration off), which draws at most 1920 x 1080 and
+     runs none of mpv's scalers. `ProjectionStats.softwareFrames` says it in Dart. The Immuch360 app reads it so that
+     its "Sharper picture" says it cannot work there instead of showing a switch that changes nothing. Checked in the
+     example built for Linux on Xvfb (`example/integration_test/frame_source_test.dart`): a flat player says
+     `TextureGL`, and `TextureSW` with hardware acceleration turned off.
+   - `SetSpatial` reads its viewpoint only from arguments that are a map, as the other handlers do (the T1 audit). The
+     Spatial programs still compile on the platform thread with `gl_mutex` held (about 170 ms the first time on an
+     Intel Iris Xe, 10 ms once Mesa's shader cache holds them): kept so. The Linux plugin has no render thread of its
+     own (populate draws on Flutter's raster thread under the same mutex), so moving the compile there would stall the
+     raster thread instead; a worker thread would need a context of its own in the share group of the isolated one,
+     which patch 10 keeps unshared on purpose; and an asynchronous compile (`GL_KHR_parallel_shader_compile`) would
+     move a shader's refusal from `SetSpatial`'s answer to a later draw, which the app's page reads at the open. Once
+     per open with a cold cache does not justify either.
