@@ -13,6 +13,7 @@
 //   by 12 pixels: red inside, and background over the 12 pixels beyond its edges, which a failed matching (the two
 //   eyes blended where they are) would make half red;
 // - the disparity map shows the square brighter than the mid grey background;
+// - in a 640 x 640 box the output keeps one eye's shape, 640 x 360;
 // - the same frame as a VR180 eye shows the picture ahead and black behind.
 // Run by the Linux job of .github/workflows/ci.yml, from example/:
 //   xvfb-run -a -s "-screen 0 1280x800x24" flutter test integration_test/spatial_passes_test.dart -d linux
@@ -176,7 +177,12 @@ void main() {
           ),
         ),
       );
-      await controller.platform.future;
+      // The stage named, so that a hang at the making of the video output fails in a minute with its place instead
+      // of the test's 5 minutes or the job's 20 (plugin CI run 47579956145, the M1 audit's note 1)
+      await controller.platform.future.timeout(
+        const Duration(seconds: 60),
+        onTimeout: () => throw StateError('the video output was not made within 60 s'),
+      );
       final handle = await player.handle;
       // The frame keeps the video's shape exactly, as renderer C's pages ask (plugin_renderer.dart)
       await native.setProperty('keepaspect', 'no');
@@ -296,6 +302,28 @@ void main() {
       expect(square, greaterThan(background + 40), reason: 'the square is nearer');
       expect(background, closeTo(128, 25), reason: 'disparity 0 is mid grey');
       expect(await SpatialOutput.setDebug(handle, disparityMap: false), isTrue);
+
+      // A box that is not the eye's shape (the T1 audit): the output keeps one eye's shape inside the box, 640 x 360
+      // in a 640 x 640 box, as Windows' OutputSizeOf (LinuxProjection::OutputSize); without it the passes would draw
+      // into a texture of the box's shape
+      final tallBox = await enable(
+        const SpatialSetup(adaptiveQuality: false, viewpoint: 0.5, outputWidth: 640, outputHeight: 640),
+      );
+      expect(tallBox.ok, isTrue, reason: 'SetSpatial in a 640 x 640 box: ${tallBox.reason}');
+      await player.play();
+      await stats();
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final boxed = await stats();
+      // ignore: avoid_print
+      print('640 x 640 box: ${_describe(boxed)}');
+      expect(boxed.draws.frames, greaterThanOrEqualTo(2), reason: 'new frames drawn in the 640 x 640 box');
+      expect(
+        (boxed.drawnWidth, boxed.drawnHeight),
+        (640, 360),
+        reason: 'one eye of 640 x 360 in a 640 x 640 box keeps its shape',
+      );
+      await player.pause();
+      await Future<void>.delayed(const Duration(seconds: 1));
 
       // The same frame as a VR180 eye, through the view of a 360 video (ProjectionOutput.setView)
       final sphere = await enable(
