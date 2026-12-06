@@ -1,4 +1,4 @@
-// How mpv hands the Linux plugin its frames (IMMUCH360-NOTE.md of media_kit_video, patch 22), in the example app
+// How mpv hands the Linux plugin its frames (IMMUCH360-NOTE.md of media_kit_video, patch 24), in the example app
 // built for Linux with real players on a virtual screen (Mesa's software renderer in CI): ProjectionStats says
 // "TextureGL" for an output drawn by mpv's OpenGL renderer in the isolated EGL context, and "TextureSW" for one drawn
 // by mpv's software render API (a computer without a usable EGL context, or hardware acceleration turned off, as this

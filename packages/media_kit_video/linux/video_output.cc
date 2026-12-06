@@ -182,7 +182,7 @@ static void video_output_init(VideoOutput* self) {
 // EGL_BAD_ACCESS), is put aside while the isolated context is current, and is
 // never taken for Flutter's (isolated_egl.cc).
 
-// Immuch360 (patch 22): the hardware path of an output in the isolated
+// Immuch360 (patch 24): the hardware path of an output in the isolated
 // context made current by isolated_egl_context_for: the EGLImage check, the
 // texture Flutter shows, mpv's OpenGL render context. NULL when all went
 // through; else the reason, with what the step made undone, so that the next
@@ -346,7 +346,7 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
         // Create an isolated EGL context (NOT shared with Flutter)
         // This prevents OpenGL state pollution and resource contention
         // Immuch360 (patch 19): OpenGL ES 3.0 first, which renderer C needs,
-        // as patch 1 asks on Windows. Patch 22: the whole hardware path tried
+        // as patch 1 asks on Windows. Patch 24: the whole hardware path tried
         // again in ES 2.0 when any step of it fails in 3.0, as build 37 drew
         // every video in ES 2.0 (isolated_egl_context_for)
         EGLint version = 0;
@@ -724,7 +724,7 @@ FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
 FlValue* video_output_set_spatial(VideoOutput* self, FlValue* arguments) {
   std::optional<ProjectionSetup> setup =
       LinuxProjection::SpatialSetupOf(arguments);
-  // Patch 22 (the T1 audit): the arguments read as a map only once they are
+  // Patch 24 (the T1 audit): the arguments read as a map only once they are
   // one, as the other handlers do (the plugin finds no output for anything
   // else, so this is a guard, not a path a call takes)
   FlValue* given = arguments != NULL &&
@@ -858,7 +858,7 @@ FlValue* video_output_set_stabilization(VideoOutput* self, FlValue* arguments) {
   return result;
 }
 
-// Immuch360 (patch 22): how mpv hands this output its frames, in the words of
+// Immuch360 (patch 24): how mpv hands this output its frames, in the words of
 // the macOS plugin (patch 20): "TextureGL" for mpv's OpenGL renderer in the
 // isolated context, "TextureSW" for its software render API (no usable EGL
 // context, or hardware acceleration off), which draws at most

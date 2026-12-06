@@ -14,7 +14,7 @@
 // context is made current, that GDK's context and an EGL context of another
 // thread kind (Flutter's on its raster thread) are current again after, and
 // says whether textures reach another context through an EGLImage; and
-// (patch 22) that the hardware path is tried again in OpenGL ES 2.0 when a step
+// (patch 24) that the hardware path is tried again in OpenGL ES 2.0 when a step
 // fails in the 3.0 context. Exit 0 when every check holds, 1 otherwise; 0 with
 // a note when GDK has no GL here.
 
@@ -36,7 +36,7 @@ static void check(gboolean condition, const gchar* what) {
 
 static gboolean painted = FALSE;
 
-// Patch 22: what a step of the hardware path saw, and the version it refuses
+// Patch 24: what a step of the hardware path saw, and the version it refuses
 // (0 none, -1 every one)
 struct StepTries {
   EGLint refuse;
@@ -181,10 +181,10 @@ int main(int argc, char** argv) {
   check(gdk_gl_context_get_current() == gdk_current,
         "GDK's context is current again, as GDK believes");
 
-  // Patch 22: the hardware path of a video output tried in OpenGL ES 3.0, then
+  // Patch 24: the hardware path of a video output tried in OpenGL ES 3.0, then
   // again in ES 2.0 when a step fails in 3.0 (the EGLImage check, the texture,
   // mpv's render context), as build 37 drew every video in ES 2.0
-  g_print("-- the hardware path in ES 3.0, then in ES 2.0 (patch 22)\n");
+  g_print("-- the hardware path in ES 3.0, then in ES 2.0 (patch 24)\n");
   const EGLint refusals[] = {0, 3, -1};
   for (EGLint refuse : refusals) {
     StepTries tries = {};

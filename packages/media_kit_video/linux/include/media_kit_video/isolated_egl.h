@@ -1,5 +1,5 @@
 // Immuch360: an addition to the copy of media_kit_video (IMMUCH360-NOTE.md,
-// patches 10 and 22), under the MIT license of the package (LICENSE).
+// patches 10 and 24), under the MIT license of the package (LICENSE).
 //
 // The isolated EGL context of a video output, made current on a thread
 // whatever GDK left current there. Free of Flutter, so that
@@ -67,7 +67,7 @@ void isolated_egl_leave(EGLDisplay display, IsolatedEglSaved* saved);
 const gchar* isolated_egl_texture_sharing_problem(EGLDisplay display,
                                                   EGLContext context);
 
-// Immuch360 (patch 22): one step of the hardware path of a video output, run
+// Immuch360 (patch 24): one step of the hardware path of a video output, run
 // with |context| (OpenGL ES |version|) current: NULL when it went through, else
 // why not, for the log. A step that fails undoes what it made.
 typedef const gchar* (*IsolatedEglStep)(EGLDisplay display,

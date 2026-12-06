@@ -641,7 +641,7 @@ mismatch on a hybrid GPU machine.
    `plugin/TextureHW.swift`; `macos/test/stabilization/main.swift`, `macos/test/spatial/main.swift`;
    `linux/test/stitch_reference.cc`, `common/renderer/test/stitch_fixtures`, `test/sphere/stitch_fixtures_test.dart`;
    `lib/src/sphere/plugin_renderer.dart`; 6 December 2026; Immuch360 desktop parity plan, lot S3. Numbered 23: lot F1
-   of the same plan numbered its own change 22 too, and whoever merges both renumbers that one). The stabilisation of
+   of the same plan numbered its own change 22 too; it is patch 24 since the merge). The stabilisation of
    patch 14 on macOS. `VideoOutputManager.SetStabilization` takes the arguments and gives the answers of Windows and
    Linux (handle, enabled, and with "table" true a table of times in microseconds and four values a frame, none
    removing it; refused with renderer C's reasons: no frame, the wrong number of values, times that do not rise, a
@@ -668,11 +668,11 @@ mismatch on a hybrid GPU machine.
    time and the switch, and an equirectangular view with a table counts no stabilised view. Not tried on a Mac with a
    real GPU, nor with a real camera's file and its motion track on a Mac.
 
-22. Linux, small parity fixes (`linux/isolated_egl.cc`, `linux/include/media_kit_video/isolated_egl.h`,
+24. Linux, small parity fixes (`linux/isolated_egl.cc`, `linux/include/media_kit_video/isolated_egl.h`,
    `linux/video_output.cc`, `linux/test/isolated_egl_test.cc`, `example/integration_test/frame_source_test.dart`,
-   `lib/src/projection_output.dart`, 6 December 2026; lot F1 of Immuch360's desktop parity plan. Numbered 22 after the
-   20 and 21 of lots S1 and T1; lots S2 and S3, built beside it, may take the same number, to renumber together at the
-   v1.5.0 merge). Three points:
+   `lib/src/projection_output.dart`, 6 December 2026; lot F1 of Immuch360's desktop parity plan. Built as 22 after the
+   20 and 21 of lots S1 and T1, beside lots S2 and S3, which took 22 and 23; renumbered 24 when the three were merged
+   into `next-1.5`). Three points:
    - The hardware path of a video output is tried again in OpenGL ES 2.0 when any step of it fails in the 3.0 context
      (`isolated_egl_context_for`): the context made current, the EGLImage check of patch 10, the texture Flutter shows,
      mpv's OpenGL render context. Patch 19 asked for ES 3.0 and fell back to 2.0 only when no 3.0 context could be

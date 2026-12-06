@@ -301,7 +301,7 @@ class ProjectionStats {
   /// macOS (IMMUCH360-NOTE.md, patch 20): the frames of mpv copied on their way to the Metal pass since the previous
   /// call, 0 when each was read in place (an IOSurface); and how mpv hands them over: "TextureHW" (OpenGL into
   /// IOSurfaces, hardware decoding) or "TextureSW" (its software renderer, a Mac without OpenGL such as a virtual
-  /// machine). Linux (patch 22) tells [frameSource] too, with or without a projection: "TextureGL" (mpv's OpenGL
+  /// machine). Linux (patch 24) tells [frameSource] too, with or without a projection: "TextureGL" (mpv's OpenGL
   /// renderer in the isolated EGL context) or "TextureSW" (mpv's software render API, when no EGL context could be
   /// used or hardware acceleration is off). 0 and null on Windows; [copiedFrames] 0 on Linux.
   final int copiedFrames;

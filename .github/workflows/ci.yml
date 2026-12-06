@@ -222,7 +222,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" \
             flutter test integration_test/spatial_passes_test.dart -d linux --reporter expanded
 
-      # How mpv hands the Linux plugin its frames (patch 22): ProjectionStats of a flat player says TextureGL with the
+      # How mpv hands the Linux plugin its frames (patch 24): ProjectionStats of a flat player says TextureGL with the
       # isolated EGL context and TextureSW with hardware acceleration turned off, mpv's software path that the app's
       # sharper picture cannot change (example/integration_test/frame_source_test.dart)
       - name: The frame path of the Linux plugin in the example on a virtual screen

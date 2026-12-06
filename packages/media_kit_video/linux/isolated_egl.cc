@@ -224,7 +224,7 @@ EGLContext isolated_egl_context_for(EGLDisplay display,
                                     gpointer data,
                                     EGLint* version,
                                     const gchar** reason) {
-  // Patch 22: ES 3.0 for renderer C, then the ES 2.0 of build 37 whatever made
+  // Patch 24: ES 3.0 for renderer C, then the ES 2.0 of build 37 whatever made
   // the 3.0 try fail (patch 19 fell back to 2.0 only when no 3.0 context could
   // be made, and to mpv's software path for any later failure)
   const EGLint versions[] = {3, 2};
