@@ -32,6 +32,16 @@
 //   pixel in the stats;
 // - the frames of mpv's two pixel buffers (TextureSW's and TextureHW's) read without a copy, a plain buffer copied and
 //   counted; the stats in renderer C's shape.
+// Immuch360, patch 22, renderer C's stitches of the raw 360 cameras (kinds 1 and 2) ported to Metal:
+// - SetProjection's typed lists read by their element type, the nested map of the uniforms included;
+// - every fixture of common/renderer/test/stitch_fixtures.txt (what the plugin's Dart makes of the rawProjection the
+//   app sends for an X3 side by side file, a DJI Osmo 360 file stacked and one lens alone, an Insta360 split pair,
+//   a GoPro MAX file stacked and one track alone) drawn at eight views, written as PPM to $STITCH_OUT and, with
+//   $STITCH_REFERENCE (the pictures of linux/test/stitch_reference.cc on Mesa's llvmpipe), compared with renderer C's
+//   picture of the same frame and view: a mean difference of at most 1.5 of 255, at most 0.5 % of the pixels apart;
+// - two tracks read through uTracks give the picture of the same lenses as regions of one frame; one lens or one EAC
+//   track decoded leaves the rest black; the stats and texels per pixel of a stitch;
+// - the widest texture side of the device, two 5.7K streams stacked (11,520 wide) stitched, a wider frame capped.
 // Built with plugin/common/TextureSWContext.swift and plugin/gl/OpenGLHelpers.swift too (see the CI step).
 // Exits with 1 when a check failed.
 
@@ -575,7 +585,8 @@ check(
 var numbersArguments = full360
 numbersArguments["eye"] = [NSNumber(value: 0.0), NSNumber(value: 0.5), NSNumber(value: 1.0), NSNumber(value: 0.5)]
 check(SpatialMetalOutput.Setup.projection(from: numbersArguments).setup?.eye == SIMD4<Float>(0, 0.5, 1, 0.5), "a rectangle of numbers")
-for kind in [1, 2, 4] {
+// Patch 22: kinds 1 and 2 are drawn (section 16 below); the flat film of the headset view is not
+for kind in [4] {
   let (refused, why) = SpatialMetalOutput.Setup.projection(from: projectionArguments(kind: kind))
   check(refused == nil && (why ?? "").contains("not on this system yet"), "kind \(kind) answered with its reason: \(why ?? "none")")
 }
@@ -733,6 +744,373 @@ if let copies = projectionOutput(full360) {
     let counted = drawn.stats["copiedFrames"] as? Int ?? -1
     check(counted == want, "\(name) (\(counted) copied)")
     checkProbe("the view of that buffer", drawn, yaw: 0, pitch: 0, fov: 90)
+  }
+}
+
+// MARK: - Immuch360, patch 22: renderer C's stitches of the raw 360 cameras (kinds 1 and 2)
+
+// 15. SetProjection's arguments as Flutter's codec gives them: each typed list read by its element type (an Int64List
+// or an Int32List of an even length are no Float64List), and the nested map of the uniforms unpacked too
+struct FakeTypedList {
+  let data: Data
+  let type: ProjectionTypedList
+}
+func typedOf(_ value: Any) -> (data: Data, type: ProjectionTypedList)? {
+  guard let list = value as? FakeTypedList else { return nil }
+  return (list.data, list.type)
+}
+func bytes<T>(_ values: [T]) -> Data { values.withUnsafeBufferPointer { Data(buffer: $0) } }
+let unpacked = ProjectionArguments.unpack(
+  [
+    "eye": FakeTypedList(data: bytes([0.0, 0.0, 0.5, 1.0]), type: .float64),
+    "times": FakeTypedList(data: bytes([Int64(40_000), Int64(80_000)]), type: .int64),
+    "slots": FakeTypedList(data: bytes([Int32(3), Int32(4)]), type: .int32),
+    "half": FakeTypedList(data: bytes([Float(0.25), Float(0.5)]), type: .float32),
+    "raw": FakeTypedList(data: bytes([UInt8](repeating: 7, count: 16)), type: .uInt8),
+    "uniforms": ["uSquare": FakeTypedList(data: bytes([384.0]), type: .float64)] as [String: Any],
+    "kind": NSNumber(value: 1),
+  ],
+  typed: typedOf)
+check((unpacked["eye"] as? [Double]) == [0, 0, 0.5, 1], "a Float64List as doubles: \(String(describing: unpacked["eye"]))")
+check((unpacked["times"] as? [Int]) == [40_000, 80_000], "an Int64List as whole numbers, not doubles: \(String(describing: unpacked["times"]))")
+check((unpacked["slots"] as? [Int]) == [3, 4], "an Int32List of an even length as whole numbers: \(String(describing: unpacked["slots"]))")
+check((unpacked["half"] as? [Double]) == [0.25, 0.5], "a Float32List as doubles: \(String(describing: unpacked["half"]))")
+check(unpacked["raw"] is FakeTypedList, "a Uint8List left as it is: \(String(describing: unpacked["raw"]))")
+check(
+  ((unpacked["uniforms"] as? [String: Any])?["uSquare"] as? [Double]) == [384],
+  "the nested map of the uniforms unpacked: \(String(describing: unpacked["uniforms"]))")
+check((unpacked["kind"] as? NSNumber)?.intValue == 1, "a number left as it is")
+
+/// The frame of the stitch fixtures at (x, y) of a frame [w] x [h]: red across, green down, blue a triangle wave along
+/// x + 2y; linux/test/stitch_reference.cc computes the same with the same integers
+func stitchPattern(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> (UInt8, UInt8, UInt8) {
+  let t = (x + 2 * y) % 64
+  let wave = (t < 32 ? t : 64 - t) * 8
+  return (UInt8(x * 255 / (w - 1)), UInt8(y * 255 / (h - 1)), UInt8(min(255, wave)))
+}
+
+struct StitchView {
+  var name = ""
+  var yaw: Float = 0
+  var pitch: Float = 0
+  var fov: Float = 90
+  var sharp = true
+  var width = 0
+  var height = 0
+}
+
+struct StitchFixture {
+  var name = ""
+  var kind = 0
+  var tracks = 1
+  var enabled: [Double] = [1, 1]
+  var frameWidth = 0
+  var frameHeight = 0
+  var uniforms: [String: [Double]] = [:]
+}
+
+/// The views and fixtures of common/renderer/test/stitch_fixtures.txt (test/sphere/stitch_fixtures_test.dart writes it)
+func readStitchFixtures(_ path: String) -> ([StitchView], [StitchFixture]) {
+  guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return ([], []) }
+  var views: [StitchView] = []
+  var fixtures: [StitchFixture] = []
+  for line in text.split(separator: "\n") {
+    let words = line.split(separator: " ").map(String.init)
+    guard let head = words.first, !head.hasPrefix("#") else { continue }
+    switch head {
+    case "view" where words.count == 8:
+      views.append(
+        StitchView(
+          name: words[1], yaw: Float(words[2]) ?? 0, pitch: Float(words[3]) ?? 0, fov: Float(words[4]) ?? 90,
+          sharp: words[5] != "0", width: Int(words[6]) ?? 0, height: Int(words[7]) ?? 0))
+    case "fixture" where words.count == 2:
+      fixtures.append(StitchFixture(name: words[1]))
+    case "kind" where words.count == 2: fixtures[fixtures.count - 1].kind = Int(words[1]) ?? 0
+    case "tracks" where words.count == 2: fixtures[fixtures.count - 1].tracks = Int(words[1]) ?? 1
+    case "enabled" where words.count == 3: fixtures[fixtures.count - 1].enabled = words[1...].map { Double($0) ?? 1 }
+    case "frame" where words.count == 3:
+      fixtures[fixtures.count - 1].frameWidth = Int(words[1]) ?? 0
+      fixtures[fixtures.count - 1].frameHeight = Int(words[2]) ?? 0
+    case "uniform" where words.count >= 3:
+      fixtures[fixtures.count - 1].uniforms[words[1]] = words[2...].map { Double($0) ?? .nan }
+    default: break
+    }
+  }
+  return (views, fixtures)
+}
+
+/// SetProjection's arguments of a stitch fixture, as the plugin hands them over once unpacked
+func stitchArguments(_ fixture: StitchFixture, width: Int, height: Int, maxFrameWidth: Int = 8192,
+                     maxFramePixels: Int = 8192 * 4096) -> [String: Any] {
+  var arguments = projectionArguments(
+    kind: fixture.kind, maxFrameWidth: maxFrameWidth, maxFramePixels: maxFramePixels, width: width, height: height)
+  arguments["tracks"] = NSNumber(value: fixture.tracks)
+  arguments["streamsEnabled"] = fixture.enabled
+  arguments["uniforms"] = fixture.uniforms
+  return arguments
+}
+
+func patternFrame(_ width: Int, _ height: Int) -> CVPixelBuffer {
+  makeFrame(width: width, height: height) { stitchPattern($0, $1, width, height) }
+}
+
+/// The RGB bytes of a BGRA buffer, rows from the top
+func rgbBytes(_ buffer: CVPixelBuffer) -> [UInt8] {
+  pixels(buffer).rgb.flatMap { [UInt8($0.0), UInt8($0.1), UInt8($0.2)] }
+}
+
+func writePpm(_ path: String, _ width: Int, _ height: Int, _ rgb: [UInt8]) {
+  var data = Data("P6\n\(width) \(height)\n255\n".utf8)
+  data.append(contentsOf: rgb)
+  FileManager.default.createFile(atPath: path, contents: data)
+}
+
+func readPpm(_ path: String) -> (width: Int, height: Int, rgb: [UInt8])? {
+  guard let data = FileManager.default.contents(atPath: path) else { return nil }
+  // "P6\n<w> <h>\n255\n" then the pixels
+  var fields: [String] = []
+  var index = 0
+  var field = ""
+  while fields.count < 4, index < data.count {
+    let byte = data[index]
+    index += 1
+    if byte == 0x20 || byte == 0x0a {
+      if !field.isEmpty { fields.append(field) }
+      field = ""
+    } else {
+      field.append(Character(UnicodeScalar(byte)))
+    }
+  }
+  guard fields.count == 4, fields[0] == "P6", let width = Int(fields[1]), let height = Int(fields[2]),
+    data.count - index == width * height * 3
+  else { return nil }
+  return (width, height, [UInt8](data[index...]))
+}
+
+/// The share of pixels at most 3 a channel: black
+func blackShare(_ rgb: [UInt8]) -> Double {
+  var black = 0
+  for i in stride(from: 0, to: rgb.count, by: 3) where rgb[i] < 4 && rgb[i + 1] < 4 && rgb[i + 2] < 4 {
+    black += 1
+  }
+  return Double(black) / Double(max(1, rgb.count / 3))
+}
+
+/// The mean difference of two pictures over every channel of every pixel, and the share of pixels whose largest
+/// difference is above [far]
+func compare(_ a: [UInt8], _ b: [UInt8], far: Int = 24) -> (mean: Double, farShare: Double, worst: Int) {
+  guard a.count == b.count, !a.isEmpty else { return (.infinity, 1, 255) }
+  var sum = 0
+  var farPixels = 0
+  var worst = 0
+  for i in stride(from: 0, to: a.count, by: 3) {
+    var largest = 0
+    for c in 0..<3 {
+      let d = abs(Int(a[i + c]) - Int(b[i + c]))
+      sum += d
+      largest = max(largest, d)
+    }
+    worst = max(worst, largest)
+    if largest > far { farPixels += 1 }
+  }
+  return (Double(sum) / Double(a.count), Double(farPixels) / Double(a.count / 3), worst)
+}
+
+/// The Metal pictures of [fixture] at [views], drawn as the plugin draws a stitch: SetProjection's setup, then a view
+/// and a frame of mpv in an IOSurface pixel buffer; nil for a view not drawn
+func drawStitch(_ fixture: StitchFixture, _ views: [StitchView], frame: CVPixelBuffer? = nil) -> [String: [UInt8]] {
+  var drawn: [String: [UInt8]] = [:]
+  let source = frame ?? patternFrame(fixture.frameWidth, fixture.frameHeight)
+  var outputs: [String: SpatialMetalOutput] = [:]
+  for view in views {
+    let box = "\(view.width)x\(view.height)"
+    if outputs[box] == nil {
+      let (setup, reason) = SpatialMetalOutput.Setup.projection(
+        from: stitchArguments(fixture, width: view.width, height: view.height))
+      guard let setup else {
+        check(false, "\(fixture.name): the stitch is set up (\(reason ?? "no reason"))")
+        return drawn
+      }
+      let (made, why) = SpatialMetalOutput.make(setup: setup, viewpoint: nil)
+      guard let made else {
+        check(false, "\(fixture.name): a stitch output (\(why))")
+        return drawn
+      }
+      made.frameSource = "test"
+      outputs[box] = made
+    }
+    let output = outputs[box]!
+    let result = drawView(output, source, yaw: view.yaw, pitch: view.pitch, fov: view.fov, sharp: view.sharp)
+    guard let buffer = result.buffer, result.width == view.width, result.height == view.height else {
+      check(false, "\(fixture.name)-\(view.name): drawn at \(view.width) x \(view.height) (\(result.width) x \(result.height))")
+      continue
+    }
+    drawn[view.name] = rgbBytes(buffer)
+  }
+  return drawn
+}
+
+// 16. The setup of the stitches: kinds 1 and 2 drawn, with their streams and uniforms; the flat film of the headset
+// view and two players for one raw file still refused
+let fixturesPath = ProcessInfo.processInfo.environment["STITCH_FIXTURES"] ?? "../common/renderer/test/stitch_fixtures.txt"
+let (stitchViews, stitchFixtures) = readStitchFixtures(fixturesPath)
+check(stitchViews.count >= 8 && stitchFixtures.count >= 6, "the stitch fixtures of \(fixturesPath): \(stitchViews.count) views, \(stitchFixtures.count) fixtures")
+for fixture in stitchFixtures {
+  let (setup, reason) = SpatialMetalOutput.Setup.projection(from: stitchArguments(fixture, width: 480, height: 270))
+  check(setup?.projection == true, "\(fixture.name) (kind \(fixture.kind)) is drawn: \(reason ?? "set up")")
+}
+check(
+  SpatialMetalOutput.Setup.projection(from: projectionArguments(kind: 4)).setup == nil,
+  "kind 4 (the flat film of the headset view) still answered not ok")
+if let fisheye = stitchFixtures.first(where: { $0.kind == 1 }) {
+  var paired = stitchArguments(fisheye, width: 480, height: 270)
+  paired["partnerStream"] = NSNumber(value: true)
+  let (refused, why) = SpatialMetalOutput.Setup.projection(from: paired)
+  check(refused == nil && (why ?? "").contains("two players"), "two players for one raw file answered not ok: \(why ?? "none")")
+}
+
+// 17. Every fixture at every view against renderer C's picture of the same frame and view, drawn by Mesa's llvmpipe
+// (linux/test/stitch_reference.cc, the reference job of the CI). The port is line by line, so the pictures must be
+// the same but for the rounding of two GPUs: a mean difference of at most 1.5 of 255 over every channel of every
+// pixel, and at most 0.5 % of the pixels more than 24 apart (a seam between two lenses or faces decided the other
+// way at a pixel). A wrong lens, face, axis or filter moves the mean by tens.
+let stitchOut = ProcessInfo.processInfo.environment["STITCH_OUT"] ?? NSTemporaryDirectory() + "stitch-metal"
+try? FileManager.default.createDirectory(atPath: stitchOut, withIntermediateDirectories: true)
+let referenceFolder = ProcessInfo.processInfo.environment["STITCH_REFERENCE"]
+var metalPictures: [String: [String: [UInt8]]] = [:]
+var comparisons: [String] = []
+for fixture in stitchFixtures {
+  let drawn = drawStitch(fixture, stitchViews)
+  metalPictures[fixture.name] = drawn
+  for view in stitchViews {
+    guard let picture = drawn[view.name] else { continue }
+    let name = "\(fixture.name)-\(view.name)"
+    writePpm("\(stitchOut)/\(name).ppm", view.width, view.height, picture)
+    guard let referenceFolder else { continue }
+    guard let reference = readPpm("\(referenceFolder)/\(name).ppm"), reference.width == view.width,
+      reference.height == view.height
+    else {
+      check(false, "\(name): the Linux picture in \(referenceFolder)")
+      continue
+    }
+    let (mean, farShare, worst) = compare(picture, reference.rgb)
+    let line = String(
+      format: "%@: Metal against llvmpipe, mean difference %.3f, %.3f %% of the pixels more than 24 apart (worst %d)",
+      name, mean, 100 * farShare, worst)
+    comparisons.append(line)
+    check(mean <= 1.5 && farShare <= 0.005, line)
+  }
+}
+if referenceFolder == nil {
+  print("note: no STITCH_REFERENCE, the Metal pictures are written to \(stitchOut) and not compared with Linux")
+}
+let comparisonReport = comparisons.joined(separator: "\n") + "\n"
+FileManager.default.createFile(atPath: "\(stitchOut)/comparison.txt", contents: Data(comparisonReport.utf8))
+
+// 18. Two streams stacked in one frame read through uTracks: the same picture as the regions of a side by side frame
+// (the route sends the second form for a stacked fisheye pair, the first for the EAC tracks)
+if let stacked = stitchFixtures.first(where: { $0.name == "osmo360-kb-stacked" }),
+  let sideBySide = metalPictures[stacked.name]
+{
+  var twoTracks = stacked
+  twoTracks.tracks = 2
+  twoTracks.uniforms["uRegion0"] = [0, 0, 1, 1]
+  twoTracks.uniforms["uRegion1"] = [0, 0, 1, 1]
+  twoTracks.uniforms["uTexOf0"] = [0]
+  twoTracks.uniforms["uTexOf1"] = [1]
+  let drawn = drawStitch(twoTracks, stitchViews)
+  for view in stitchViews {
+    guard let a = drawn[view.name], let b = sideBySide[view.name] else {
+      check(false, "two tracks, \(view.name): drawn")
+      continue
+    }
+    let (mean, farShare, worst) = compare(a, b)
+    check(
+      mean <= 0.25 && farShare <= 0.001,
+      String(format: "two tracks against the side by side regions, %@: mean %.3f, far %.3f %% (worst %d)", view.name, mean, 100 * farShare, worst))
+  }
+}
+
+// 19. One lens decoded (uEnabled 1, 0): the half of the sphere of the other lens black, the rest seen; one EAC track:
+// its three faces seen, the other three black
+for (name, seenView, blackView) in [
+  ("osmo360-kb-one-lens", "behind", "ahead"), ("gopro-max-eac-one-track", "ahead", "behind"),
+] {
+  guard let pictures = metalPictures[name], let seen = pictures[seenView], let black = pictures[blackView] else {
+    check(false, "\(name): drawn")
+    continue
+  }
+  check(
+    blackShare(seen) < 0.01 && blackShare(black) > 0.95,
+    String(format: "%@: %@ seen (%.1f %% black), %@ black (%.1f %%)", name, seenView, 100 * blackShare(seen), blackView, 100 * blackShare(black)))
+}
+
+// 20. The stats of a stitch: renderer C's shape, and its texels per pixel (two lenses across the frame's width)
+if let x3 = stitchFixtures.first(where: { $0.name == "x3-mei-sbs" }),
+  let setup = SpatialMetalOutput.Setup.projection(from: stitchArguments(x3, width: 480, height: 270)).setup,
+  let output = SpatialMetalOutput.make(setup: setup, viewpoint: nil).0
+{
+  output.frameSource = "test"
+  let drawn = drawView(output, patternFrame(1024, 512), yaw: 20, pitch: 0, fov: 90)
+  let want = 1024 / (2 * Double.pi) / (270 / (2 * tan(Double.pi / 4)))
+  let texels = drawn.stats["texelsPerPixel"] as? Double ?? 0
+  check(abs(texels - want) < 0.001, String(format: "a stitch's texels per pixel, renderer C's: %.4f (%.4f)", texels, want))
+  check(drawn.probe.count == 5 && drawn.probe.allSatisfy { ($0 >> 24) & 0xff == 255 }, "the probe of a stitch")
+  check((drawn.stats["glRenderer"] as? String ?? "").hasPrefix("Metal ("), "a stitch drawn by Metal: \(drawn.stats["glRenderer"] ?? "-")")
+}
+
+// 21. Wide frames: the widest side this device takes (16384 on an Apple GPU of family 3 or later and on the Mac family
+// 2, else 8192); two 5.7K streams stacked (11,520 pixels wide) drawn by a setup that lets them through; a frame wider
+// than the device takes is drawn smaller by mpv (the frame cap goes down), never a black picture
+var deviceSide = 8192
+if #available(macOS 10.15, *), device.supportsFamily(.apple3) || device.supportsFamily(.mac2) {
+  deviceSide = 16384
+}
+var families: [String] = []
+if #available(macOS 10.15, *) {
+  for (family, name) in [
+    (MTLGPUFamily.apple5, "apple5"), (.apple6, "apple6"), (.apple7, "apple7"), (.mac2, "mac2"),
+  ] where device.supportsFamily(family) {
+    families.append(name)
+  }
+}
+print("\(device.name): families \(families.joined(separator: ", ")), widest texture side \(deviceSide)")
+let widest = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: deviceSide, height: 16, mipmapped: false)
+check(device.makeTexture(descriptor: widest) != nil, "a texture \(deviceSide) wide on \(device.name)")
+// The frame cap of the device, on any projection's setup whose tier lets more through
+if let setup = SpatialMetalOutput.Setup.projection(
+  from: projectionArguments(maxFrameWidth: 65536, maxFramePixels: 65536 * 16384)
+).setup, let output = SpatialMetalOutput.make(setup: setup, viewpoint: nil).0 {
+  let stackedSize = CGSize(width: 11520, height: 2880)
+  let size = output.frameSize(video: stackedSize)
+  check(
+    size == stackedSize || deviceSide < 11520,
+    "two 5.7K streams stacked are drawn at their size where the device takes it: \(Int(size.width)) x \(Int(size.height))")
+  let tooWide = output.frameSize(video: CGSize(width: 2 * deviceSide, height: 2880))
+  check(
+    tooWide.width <= CGFloat(deviceSide) && tooWide.width >= CGFloat(deviceSide) - 2,
+    "a frame twice as wide as the device takes is capped at \(deviceSide): \(Int(tooWide.width)) x \(Int(tooWide.height))")
+}
+// Two 5.7K streams stacked, stitched with the lenses of the X3 fixture (its regions are fractions of the frame)
+if let x3 = stitchFixtures.first(where: { $0.name == "x3-mei-sbs" }) {
+  let open = stitchArguments(x3, width: 480, height: 270, maxFrameWidth: 65536, maxFramePixels: 65536 * 16384)
+  let (setup, reason) = SpatialMetalOutput.Setup.projection(from: open)
+  if let setup, let output = SpatialMetalOutput.make(setup: setup, viewpoint: nil).0 {
+    output.frameSource = "test"
+    let size = output.frameSize(video: CGSize(width: 11520, height: 2880))
+    let start = CFAbsoluteTimeGetCurrent()
+    let wide = patternFrame(Int(size.width), Int(size.height))
+    let filled = (CFAbsoluteTimeGetCurrent() - start) * 1000
+    let drawn = drawView(output, wide, yaw: 0, pitch: 0, fov: 90)
+    let picture = drawn.buffer.map(rgbBytes) ?? []
+    let frameMs = (drawn.stats["frameMs"] as? [Double])?.last ?? -1
+    check(
+      drawn.buffer != nil && blackShare(picture) < 0.01 && (drawn.stats["frameWidth"] as? Int) == Int(size.width),
+      String(
+        format: "an %d x %d frame of two streams stitched, %.1f %% black, drawn in %.1f ms (frame filled in %.0f ms)",
+        Int(size.width), Int(size.height), 100 * blackShare(picture), frameMs, filled))
+  } else {
+    check(false, "the wide stitch is set up: \(reason ?? "no output")")
   }
 }
 

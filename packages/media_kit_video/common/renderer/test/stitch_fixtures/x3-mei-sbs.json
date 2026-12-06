@@ -1,0 +1,120 @@
+{
+  "note": "Insta360 X3 side by side, nominal Mei calibration at squares of 512 (nominalX3)",
+  "frame": [
+    1024,
+    512
+  ],
+  "streamsEnabled": [
+    true,
+    true
+  ],
+  "streamsInFrame": 1,
+  "rawProjection": {
+    "version": 2,
+    "kind": "dualFisheye",
+    "layout": "sideBySide",
+    "camera": "Insta360 X3",
+    "frameWidth": 1024,
+    "frameHeight": 512,
+    "tracks": [
+      {
+        "file": 0,
+        "videoTrack": 0,
+        "trackId": null,
+        "width": 1024,
+        "height": 512,
+        "codec": null,
+        "codecs": null,
+        "bitDepth": null
+      }
+    ],
+    "secondUrl": null,
+    "secondFallbackUrl": null,
+    "trackOrder": null,
+    "trackOrderSource": "single",
+    "calibrationSource": "nominal",
+    "gravitySource": "none",
+    "model": "mei",
+    "canvasSquare": 512.0,
+    "downBody": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "maxTheta": 100.0,
+    "blendStart": 85.0,
+    "blendEnd": 95.0,
+    "lenses": [
+      {
+        "texture": 0,
+        "region": [
+          0.0,
+          0.0,
+          0.25,
+          1.0
+        ],
+        "cx": 256.0,
+        "cy": 256.0,
+        "fx": 397.824,
+        "fy": 397.824,
+        "xi": 1.948,
+        "k1": 0.39,
+        "k2": 1.28,
+        "k3": -3.94,
+        "k4": 0.0,
+        "k5": 0.0,
+        "p1": 0.0,
+        "p2": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 90.0,
+        "viewToLens": [
+          -1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          -1.0
+        ]
+      },
+      {
+        "texture": 0,
+        "region": [
+          0.75,
+          0.0,
+          0.25,
+          1.0
+        ],
+        "cx": 768.0,
+        "cy": 256.0,
+        "fx": 397.824,
+        "fy": 397.824,
+        "xi": 1.948,
+        "k1": 0.39,
+        "k2": 1.28,
+        "k3": -3.94,
+        "k4": 0.0,
+        "k5": 0.0,
+        "p1": 0.0,
+        "p2": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 90.0,
+        "viewToLens": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    ]
+  }
+}

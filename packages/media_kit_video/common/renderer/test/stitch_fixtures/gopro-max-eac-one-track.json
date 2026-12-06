@@ -1,0 +1,180 @@
+{
+  "note": "GoPro MAX, the first EAC track alone (left, front and right faces; the others black)",
+  "frame": [
+    832,
+    256
+  ],
+  "streamsEnabled": [
+    true,
+    false
+  ],
+  "streamsInFrame": 1,
+  "rawProjection": {
+    "version": 2,
+    "kind": "eacGoPro",
+    "layout": "twoTracks",
+    "camera": "GoPro MAX",
+    "frameWidth": 1024,
+    "frameHeight": 512,
+    "tracks": [
+      {
+        "file": 0,
+        "videoTrack": 0,
+        "trackId": null,
+        "width": 832,
+        "height": 256,
+        "codec": null,
+        "codecs": null,
+        "bitDepth": null
+      },
+      {
+        "file": 0,
+        "videoTrack": 1,
+        "trackId": null,
+        "width": 832,
+        "height": 256,
+        "codec": null,
+        "codecs": null,
+        "bitDepth": null
+      }
+    ],
+    "secondUrl": null,
+    "secondFallbackUrl": null,
+    "trackOrder": null,
+    "trackOrderSource": "goPro",
+    "calibrationSource": "trackGeometry",
+    "gravitySource": "none",
+    "face": 256,
+    "overlap": 32,
+    "half": 144,
+    "middle": 288,
+    "right": 544,
+    "viewToCamera": [
+      0.0,
+      1.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "faces": [
+      {
+        "texture": 0,
+        "slot": 0,
+        "forward": [
+          -1,
+          0,
+          0
+        ],
+        "right": [
+          0,
+          0,
+          1
+        ],
+        "down": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "texture": 0,
+        "slot": 1,
+        "forward": [
+          0,
+          0,
+          1
+        ],
+        "right": [
+          1,
+          0,
+          0
+        ],
+        "down": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "texture": 0,
+        "slot": 2,
+        "forward": [
+          1,
+          0,
+          0
+        ],
+        "right": [
+          0,
+          0,
+          -1
+        ],
+        "down": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "texture": 1,
+        "slot": 0,
+        "forward": [
+          0,
+          -1,
+          0
+        ],
+        "right": [
+          0,
+          0,
+          -1
+        ],
+        "down": [
+          -1,
+          0,
+          0
+        ]
+      },
+      {
+        "texture": 1,
+        "slot": 1,
+        "forward": [
+          0,
+          0,
+          -1
+        ],
+        "right": [
+          0,
+          1,
+          0
+        ],
+        "down": [
+          -1,
+          0,
+          0
+        ]
+      },
+      {
+        "texture": 1,
+        "slot": 2,
+        "forward": [
+          0,
+          1,
+          0
+        ],
+        "right": [
+          0,
+          0,
+          1
+        ],
+        "down": [
+          -1,
+          0,
+          0
+        ]
+      }
+    ]
+  }
+}

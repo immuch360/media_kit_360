@@ -297,15 +297,17 @@ void main() {
     expect([for (final kind in ProjectionKind.values) kind.code], [0, 1, 2, 4]);
   });
 
-  test('renderer C on Windows, Linux and macOS (patch 20: its 360 view in Metal); the stitches and the stabilisation '
-      'of raw files on Windows and Linux, two players for one raw file on Windows only', () {
+  test('renderer C on Windows, Linux and macOS (patch 20: its 360 view in Metal); the stitches of raw files there too '
+      '(patch 22: in Metal on macOS); the stabilisation of raw files on Windows and Linux, two players for one raw file '
+      'on Windows only', () {
     expect(PluginRenderer.supported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
-    expect(PluginRenderer.stitchSupported, Platform.isWindows || Platform.isLinux);
+    expect(PluginRenderer.stitchSupported, Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     expect(PluginRenderer.stabilizationSupported, Platform.isWindows || Platform.isLinux);
     expect(PluginRenderer.pairingSupported, Platform.isWindows);
     if (Platform.isMacOS) {
       expect(PluginRenderer.supported, isTrue);
-      expect(PluginRenderer.stitchSupported, isFalse);
+      expect(PluginRenderer.stitchSupported, isTrue);
+      expect(PluginRenderer.stabilizationSupported, isFalse);
     }
   });
 

@@ -200,17 +200,22 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
     )
   }
 
-  /// The Float64Lists of SetProjection (eye, crop, streamsEnabled) as [Double]: the Metal output's setup reads no
-  /// Flutter type, so that its test builds without Flutter
+  /// The typed lists of SetProjection (eye, crop, streamsEnabled, the uniforms of a stitch) as plain values: the Metal
+  /// output's setup reads no Flutter type, so that its test builds without Flutter (ProjectionArguments.swift)
   private static func unpackLists(_ args: [String: Any]) -> [String: Any] {
-    var plain = args
-    for (key, value) in args {
-      guard let typed = value as? FlutterStandardTypedData else { continue }
-      let data = typed.data
-      guard data.count % MemoryLayout<Double>.size == 0 else { continue }
-      plain[key] = data.withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
+    ProjectionArguments.unpack(args) { value in
+      guard let typed = value as? FlutterStandardTypedData else { return nil }
+      let type: ProjectionTypedList
+      switch typed.type {
+      case .uInt8: type = .uInt8
+      case .int32: type = .int32
+      case .int64: type = .int64
+      case .float32: type = .float32
+      case .float64: type = .float64
+      @unknown default: return nil
+      }
+      return (typed.data, type)
     }
-    return plain
   }
 
   private func handleSetSizeMethodCall(

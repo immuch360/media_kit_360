@@ -4,7 +4,9 @@ name: CI
 # of renderer C compiled by the ANGLE of the Windows build, the isolated EGL context of the Linux plugin checked on a
 # virtual screen, the 360 view of renderer C on Linux played, turned and checked on a virtual screen (patch 19), the
 # Spatial passes on Linux drawn as the plugin builds them and played in the example on a virtual screen (patch 21), and
-# the Spatial passes of macOS run on a Mac runner's Metal device. Flutter 3.47.2, the version of the Immuch360 app.
+# the Spatial passes of macOS run on a Mac runner's Metal device; renderer C's stitches of the raw 360 cameras drawn on
+# Mesa and their Metal port on the Mac runners, picture against picture (patch 22). Flutter 3.47.2, the version of the
+# Immuch360 app.
 
 on:
   push:
@@ -250,6 +252,50 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # The pictures of renderer C's stitches (patch 22) that the macOS jobs compare the Metal port with: every fixture of
+  # common/renderer/test/stitch_fixtures.txt (the rawProjection of an X3 side by side file, a DJI Osmo 360 file stacked
+  # and one lens alone, an Insta360 split pair, a GoPro MAX file stacked and one track alone, as the Immuch360 app
+  # sends them) drawn at eight views by projection_renderer.cc as the Linux plugin builds it, on Mesa's llvmpipe in an
+  # OpenGL ES 3.0 context without a surface (linux/test/stitch_reference.cc), written as PPM, with a PNG of each to
+  # look at
+  stitch-reference:
+    name: Renderer C's stitches on Mesa, the reference of the Metal port
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build packages
+        timeout-minutes: 8
+        run: |
+          sudo sh .github/scripts/apt_install.sh --no-install-recommends g++ pkg-config libepoxy-dev libegl-dev \
+            libgles-dev libegl-mesa0 libgl1-mesa-dri
+
+      - name: The stitches drawn by renderer C on llvmpipe
+        working-directory: packages/media_kit_video/linux
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          EGL_PLATFORM: surfaceless
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/stitch-reference"
+          mkdir -p "$out"
+          g++ -std=c++17 -Wall -Wextra -Werror -DPROJECTION_RENDERER_EPOXY -I../common/renderer \
+            test/stitch_reference.cc ../common/renderer/projection_renderer.cc $(pkg-config --cflags --libs epoxy) \
+            -o "$RUNNER_TEMP/stitch_reference"
+          "$RUNNER_TEMP/stitch_reference" ../common/renderer/test/stitch_fixtures.txt "$out"
+          python3 ../../../.github/scripts/ppm_to_png.py "$out"
+
+      - name: Upload the reference pictures
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: media_kit_360-stitch-reference-linux
+          path: ${{ runner.temp }}/stitch-reference/
+          retention-days: 30
+          if-no-files-found: error
+
   # The Spatial passes of macOS in Metal (patch 18) and renderer C's 360 view drawn by their viewport (patch 20): the
   # Swift of the macOS plugin type checked against the part of FlutterMacOS it uses (test/typecheck) and mpv's headers
   # of common/darwin (no Flutter app: the example has no macOS folder; the app's macOS build compiles the plugin for
@@ -258,6 +304,7 @@ jobs:
   # view (test/spatial/main.swift)
   macos:
     name: macOS, the Spatial passes and the 360 view in Metal
+    needs: stitch-reference
     runs-on: macos-15
     timeout-minutes: 20
     defaults:
@@ -288,7 +335,14 @@ jobs:
             -I "$work/flutter" -I "$work/mpv" -Xcc -DGL_SILENCE_DEPRECATION -Xcc -DCOREVIDEO_SILENCE_GL_DEPRECATION \
             $(cat "$work/files.txt")
 
-      # With the pixel buffers of TextureSW and TextureHW as the plugin makes them, to count the frames copied
+      - name: The reference pictures of the stitches (Linux, llvmpipe)
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: media_kit_360-stitch-reference-linux
+          path: ${{ runner.temp }}/stitch-reference
+
+      # With the pixel buffers of TextureSW and TextureHW as the plugin makes them, to count the frames copied; the
+      # stitches compared with the reference pictures of Linux (patch 22)
       - name: The Spatial passes and the 360 view on the Metal device
         run: |
           set -euo pipefail
@@ -297,11 +351,29 @@ jobs:
             media_kit_video/Sources/media_kit_video/plugin/spatial/*.swift \
             media_kit_video/Sources/media_kit_video/plugin/common/TextureSWContext.swift \
             media_kit_video/Sources/media_kit_video/plugin/gl/OpenGLHelpers.swift test/spatial/main.swift
-          "$RUNNER_TEMP/spatial_metal_test"
+          STITCH_REFERENCE="$RUNNER_TEMP/stitch-reference" STITCH_OUT="$RUNNER_TEMP/stitch-metal" \
+            "$RUNNER_TEMP/spatial_metal_test"
+
+      - name: The Metal pictures of the stitches, beside the reference
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/stitch-metal"
+          python3 ../../../.github/scripts/ppm_to_png.py "$RUNNER_TEMP/stitch-metal" || true
+          cp "$RUNNER_TEMP/stitch-reference/index.txt" "$RUNNER_TEMP/stitch-metal/reference-index.txt" || true
+
+      - name: Upload the Metal pictures of the stitches
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: media_kit_360-stitch-metal-macos-arm64
+          path: ${{ runner.temp }}/stitch-metal/
+          retention-days: 30
+          if-no-files-found: warn
 
   # The same test on an Intel Mac runner (macos-15-intel), whose Metal device is another virtual one
   macos-intel:
     name: macOS Intel, the Spatial passes and the 360 view in Metal
+    needs: stitch-reference
     runs-on: macos-15-intel
     timeout-minutes: 20
     defaults:
@@ -312,6 +384,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: The reference pictures of the stitches (Linux, llvmpipe)
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: media_kit_360-stitch-reference-linux
+          path: ${{ runner.temp }}/stitch-reference
+
       - name: The Spatial passes and the 360 view on the Metal device
         run: |
           set -euo pipefail
@@ -321,7 +399,24 @@ jobs:
             media_kit_video/Sources/media_kit_video/plugin/spatial/*.swift \
             media_kit_video/Sources/media_kit_video/plugin/common/TextureSWContext.swift \
             media_kit_video/Sources/media_kit_video/plugin/gl/OpenGLHelpers.swift test/spatial/main.swift
-          "$RUNNER_TEMP/spatial_metal_test"
+          STITCH_REFERENCE="$RUNNER_TEMP/stitch-reference" STITCH_OUT="$RUNNER_TEMP/stitch-metal" \
+            "$RUNNER_TEMP/spatial_metal_test"
+
+      - name: The Metal pictures of the stitches, beside the reference
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/stitch-metal"
+          python3 ../../../.github/scripts/ppm_to_png.py "$RUNNER_TEMP/stitch-metal" || true
+          cp "$RUNNER_TEMP/stitch-reference/index.txt" "$RUNNER_TEMP/stitch-metal/reference-index.txt" || true
+
+      - name: Upload the Metal pictures of the stitches
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: media_kit_360-stitch-metal-macos-intel
+          path: ${{ runner.temp }}/stitch-metal/
+          retention-days: 30
+          if-no-files-found: warn
 
   windows:
     name: Windows build of the example
