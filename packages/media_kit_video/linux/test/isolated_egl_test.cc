@@ -13,8 +13,10 @@
 // GDK keeps its GL context current (GLX on X11), then checks that the isolated
 // context is made current, that GDK's context and an EGL context of another
 // thread kind (Flutter's on its raster thread) are current again after, and
-// says whether textures reach another context through an EGLImage. Exit 0 when
-// every check holds, 1 otherwise; 0 with a note when GDK has no GL here.
+// says whether textures reach another context through an EGLImage; and
+// (patch 22) that the hardware path is tried again in OpenGL ES 2.0 when a step
+// fails in the 3.0 context. Exit 0 when every check holds, 1 otherwise; 0 with
+// a note when GDK has no GL here.
 
 #include <gtk/gtk.h>
 
@@ -33,6 +35,35 @@ static void check(gboolean condition, const gchar* what) {
 }
 
 static gboolean painted = FALSE;
+
+// Patch 22: what a step of the hardware path saw, and the version it refuses
+// (0 none, -1 every one)
+struct StepTries {
+  EGLint refuse;
+  int calls;
+  EGLint versions[4];
+  gboolean current_each_time = TRUE;
+};
+
+static const gchar* try_step(EGLDisplay display,
+                             EGLContext context,
+                             EGLint version,
+                             gpointer data) {
+  StepTries* tries = static_cast<StepTries*>(data);
+  if (tries->calls < 4) {
+    tries->versions[tries->calls] = version;
+  }
+  tries->calls++;
+  const char* gl_version = (const char*)glGetString(GL_VERSION);
+  if (eglGetCurrentContext() != context || gl_version == NULL ||
+      !g_str_has_prefix(gl_version, "OpenGL ES")) {
+    tries->current_each_time = FALSE;
+  }
+  if (tries->refuse == -1 || tries->refuse == version) {
+    return version == 3 ? "refused in ES 3.0" : "refused in ES 2.0";
+  }
+  return NULL;
+}
 
 // What Flutter's view does on each frame (fl_view_renderer.cc): its own GDK
 // context current while it draws, cleared after; GDK then composites with its
@@ -149,6 +180,46 @@ int main(int argc, char** argv) {
         "the isolated context is released after");
   check(gdk_gl_context_get_current() == gdk_current,
         "GDK's context is current again, as GDK believes");
+
+  // Patch 22: the hardware path of a video output tried in OpenGL ES 3.0, then
+  // again in ES 2.0 when a step fails in 3.0 (the EGLImage check, the texture,
+  // mpv's render context), as build 37 drew every video in ES 2.0
+  g_print("-- the hardware path in ES 3.0, then in ES 2.0 (patch 22)\n");
+  const EGLint refusals[] = {0, 3, -1};
+  for (EGLint refuse : refusals) {
+    StepTries tries = {};
+    tries.refuse = refuse;
+    EGLint version = 0;
+    const gchar* reason = NULL;
+    EGLContext made = isolated_egl_context_for(display, config, try_step,
+                                               &tries, &version, &reason);
+    g_print("  refusing %s: %d tries (ES %d.0 then %d.0), %s\n",
+            refuse == 0 ? "nothing" : refuse == 3 ? "ES 3.0" : "both",
+            tries.calls, tries.versions[0], tries.versions[1],
+            made == EGL_NO_CONTEXT ? (reason != NULL ? reason : "no reason")
+                                   : "a context");
+    check(tries.current_each_time, "each try runs with its context current");
+    check(eglGetCurrentContext() != made || made == EGL_NO_CONTEXT,
+          "the context is released after");
+    check(gdk_gl_context_get_current() == gdk_current,
+          "GDK's context is current again after the tries");
+    if (refuse == 0) {
+      check(made != EGL_NO_CONTEXT && version == 3 && tries.calls == 1 &&
+                tries.versions[0] == 3,
+            "a step that goes through in ES 3.0 keeps the 3.0 context");
+    } else if (refuse == 3) {
+      check(made != EGL_NO_CONTEXT && version == 2 && tries.calls == 2 &&
+                tries.versions[0] == 3 && tries.versions[1] == 2,
+            "a step that fails in ES 3.0 is tried again in ES 2.0");
+    } else {
+      check(made == EGL_NO_CONTEXT && tries.calls == 2 &&
+                g_strcmp0(reason, "refused in ES 2.0") == 0,
+            "a step that fails in both: no context, the last reason");
+    }
+    if (made != EGL_NO_CONTEXT) {
+      eglDestroyContext(display, made);
+    }
+  }
 
   g_print("-- on a thread where another EGL context is current (Flutter's "
           "raster thread)\n");

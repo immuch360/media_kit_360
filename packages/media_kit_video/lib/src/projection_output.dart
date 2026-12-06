@@ -301,9 +301,16 @@ class ProjectionStats {
   /// macOS (IMMUCH360-NOTE.md, patch 20): the frames of mpv copied on their way to the Metal pass since the previous
   /// call, 0 when each was read in place (an IOSurface); and how mpv hands them over: "TextureHW" (OpenGL into
   /// IOSurfaces, hardware decoding) or "TextureSW" (its software renderer, a Mac without OpenGL such as a virtual
-  /// machine). 0 and null on Windows and Linux.
+  /// machine). Linux (patch 22) tells [frameSource] too, with or without a projection: "TextureGL" (mpv's OpenGL
+  /// renderer in the isolated EGL context) or "TextureSW" (mpv's software render API, when no EGL context could be
+  /// used or hardware acceleration is off). 0 and null on Windows; [copiedFrames] 0 on Linux.
   final int copiedFrames;
   final String? frameSource;
+
+  /// Whether mpv draws this player's frames with its software render API ([frameSource] "TextureSW", on Linux and
+  /// macOS): at most 1920 x 1080, through none of mpv's scalers (`scale` and its kin are options of its OpenGL
+  /// renderer), so that a larger texture or a finer scaler asked of such a player changes nothing on screen
+  bool get softwareFrames => frameSource == 'TextureSW';
 }
 
 /// The answer of [ProjectionOutput.setStabilization]

@@ -182,6 +182,91 @@ static void video_output_init(VideoOutput* self) {
 // EGL_BAD_ACCESS), is put aside while the isolated context is current, and is
 // never taken for Flutter's (isolated_egl.cc).
 
+// Immuch360 (patch 22): the hardware path of an output in the isolated
+// context made current by isolated_egl_context_for: the EGLImage check, the
+// texture Flutter shows, mpv's OpenGL render context. NULL when all went
+// through; else the reason, with what the step made undone, so that the next
+// OpenGL ES version (or mpv's software path) starts clean.
+static const gchar* video_output_hardware_step(EGLDisplay display,
+                                               EGLContext context,
+                                               EGLint version,
+                                               gpointer data) {
+  VideoOutput* self = (VideoOutput*)data;
+  // TextureGL's populate makes this context current for each frame
+  self->egl_context = context;
+  self->client_version = version;
+  const gchar* renderer = (const gchar*)glGetString(GL_RENDERER);
+  // Immuch360 (patch 10): TextureGL hands each frame to Flutter through an
+  // EGLImage; without one the picture would stay black
+  const gchar* problem = isolated_egl_texture_sharing_problem(display, context);
+  if (problem != NULL) {
+    self->egl_context = EGL_NO_CONTEXT;
+    return problem;
+  }
+  // Create texture with our isolated context
+  self->texture_gl = texture_gl_new(self);
+  if (self->texture_gl == NULL ||
+      !fl_texture_registrar_register_texture(self->texture_registrar,
+                                             FL_TEXTURE(self->texture_gl))) {
+    if (self->texture_gl != NULL) {
+      g_printerr("media_kit: VideoOutput: Failed to register texture.\n");
+    }
+    g_clear_object(&self->texture_gl);
+    self->egl_context = EGL_NO_CONTEXT;
+    return "Flutter refused the texture";
+  }
+  // Initialize mpv with our isolated EGL context
+  mpv_opengl_init_params gl_init_params{
+      [](auto, auto name) { return (void*)eglGetProcAddress(name); },
+      NULL,
+  };
+  mpv_render_param params[] = {
+      {MPV_RENDER_PARAM_API_TYPE, (void*)MPV_RENDER_API_TYPE_OPENGL},
+      {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, (void*)&gl_init_params},
+      {MPV_RENDER_PARAM_INVALID, (void*)0},
+      {MPV_RENDER_PARAM_INVALID, (void*)0},
+  };
+  // VAAPI acceleration requires passing X11/Wayland display
+  GdkDisplay* gdk_display = gdk_display_get_default();
+  if (GDK_IS_WAYLAND_DISPLAY(gdk_display)) {
+    params[2].type = MPV_RENDER_PARAM_WL_DISPLAY;
+    params[2].data = gdk_wayland_display_get_wl_display(gdk_display);
+  } else if (GDK_IS_X11_DISPLAY(gdk_display)) {
+    params[2].type = MPV_RENDER_PARAM_X11_DISPLAY;
+    params[2].data = gdk_x11_display_get_xdisplay(gdk_display);
+  }
+  const MpvSymbols* mpv = mpv_symbols();
+  if (mpv->render_context_create(&self->render_context, self->handle,
+                                 params) != 0) {
+    g_printerr("media_kit: VideoOutput: Failed to create mpv_render_context.\n");
+    self->render_context = NULL;
+    fl_texture_registrar_unregister_texture(self->texture_registrar,
+                                            FL_TEXTURE(self->texture_gl));
+    g_clear_object(&self->texture_gl);
+    self->egl_context = EGL_NO_CONTEXT;
+    return "mpv refused the OpenGL render context";
+  }
+  mpv->render_context_set_update_callback(
+      self->render_context,
+      [](void* data) {
+        VideoOutput* self = (VideoOutput*)data;
+        if (self->destroyed) {
+          return;
+        }
+        fl_texture_registrar_mark_texture_frame_available(
+            self->texture_registrar, FL_TEXTURE(self->texture_gl));
+      },
+      self);
+  // Immuch360 (patch 10): the path, the windowing system and the OpenGL
+  // renderer (llvmpipe is Mesa's software renderer)
+  g_print(
+      "media_kit: VideoOutput: H/W rendering with isolated EGL context (%s, "
+      "%s, OpenGL ES %d.0).\n",
+      isolated_egl_windowing_system(),
+      renderer != NULL ? renderer : "unknown renderer", version);
+  return NULL;
+}
+
 VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
                               FlView* view,
                               gint64 handle,
@@ -261,109 +346,22 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
         // Create an isolated EGL context (NOT shared with Flutter)
         // This prevents OpenGL state pollution and resource contention
         // Immuch360 (patch 19): OpenGL ES 3.0 first, which renderer C needs,
-        // as patch 1 asks on Windows; ES 2.0 when the driver has no 3.0
-        self->client_version = 3;
-        self->egl_context = isolated_egl_create_context_version(
-            self->egl_display, config, 3);
-        if (self->egl_context == EGL_NO_CONTEXT) {
-          self->client_version = 2;
-          self->egl_context =
-              isolated_egl_create_context(self->egl_display, config);
-        }
-        software_reason = "no isolated EGL context";
-        
-        if (self->egl_context != EGL_NO_CONTEXT) {
-          // Make our isolated context current for initialization (surfaceless),
-          // with what the thread had current put aside (patch 10)
-          IsolatedEglSaved saved;
-          EGLint make_current_error = EGL_SUCCESS;
-          if (isolated_egl_enter(self->egl_display, self->egl_context, &saved,
-                                 &make_current_error)) {
-            const gchar* renderer = (const gchar*)glGetString(GL_RENDERER);
-            // Immuch360 (patch 10): TextureGL hands each frame to Flutter
-            // through an EGLImage; without one the picture would stay black
-            software_reason = isolated_egl_texture_sharing_problem(
-                self->egl_display, self->egl_context);
-            if (software_reason == NULL) {
-              // Create texture with our isolated context
-              self->texture_gl = texture_gl_new(self);
-              software_reason = "Flutter refused the texture";
-            }
-            
-            if (self->texture_gl != NULL &&
-                fl_texture_registrar_register_texture(
-                    texture_registrar, FL_TEXTURE(self->texture_gl))) {
-              // Initialize mpv with our isolated EGL context
-              mpv_opengl_init_params gl_init_params{
-                  [](auto, auto name) {
-                    return (void*)eglGetProcAddress(name);
-                  },
-                  NULL,
-              };
-              
-              mpv_render_param params[] = {
-                  {MPV_RENDER_PARAM_API_TYPE, (void*)MPV_RENDER_API_TYPE_OPENGL},
-                  {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, (void*)&gl_init_params},
-                  {MPV_RENDER_PARAM_INVALID, (void*)0},
-                  {MPV_RENDER_PARAM_INVALID, (void*)0},
-              };
-              
-              // VAAPI acceleration requires passing X11/Wayland display
-              GdkDisplay* display = gdk_display_get_default();
-              if (GDK_IS_WAYLAND_DISPLAY(display)) {
-                params[2].type = MPV_RENDER_PARAM_WL_DISPLAY;
-                params[2].data = gdk_wayland_display_get_wl_display(display);
-              } else if (GDK_IS_X11_DISPLAY(display)) {
-                params[2].type = MPV_RENDER_PARAM_X11_DISPLAY;
-                params[2].data = gdk_x11_display_get_xdisplay(display);
-              }
-              
-              if (mpv->render_context_create(&self->render_context, self->handle, params) == 0) {
-                mpv->render_context_set_update_callback(
-                    self->render_context,
-                    [](void* data) {
-                      VideoOutput* self = (VideoOutput*)data;
-                      if (self->destroyed) {
-                        return;
-                      }
-                      fl_texture_registrar_mark_texture_frame_available(
-                          self->texture_registrar, FL_TEXTURE(self->texture_gl));
-                    },
-                    self);
-                hardware_acceleration_supported = TRUE;
-                // Immuch360 (patch 10): the path, the windowing system and the
-                // OpenGL renderer (llvmpipe is Mesa's software renderer)
-                g_print(
-                    "media_kit: VideoOutput: H/W rendering with isolated EGL "
-                    "context (%s, %s, OpenGL ES %d.0).\n",
-                    isolated_egl_windowing_system(),
-                    renderer != NULL ? renderer : "unknown renderer",
-                    self->client_version);
-              } else {
-                g_printerr("media_kit: VideoOutput: Failed to create mpv_render_context.\n");
-                software_reason = "mpv refused the OpenGL render context";
-              }
-              if (!hardware_acceleration_supported) {
-                fl_texture_registrar_unregister_texture(
-                    texture_registrar, FL_TEXTURE(self->texture_gl));
-              }
-            } else if (self->texture_gl != NULL) {
-              g_printerr("media_kit: VideoOutput: Failed to register texture.\n");
-            }
-          } else {
-            g_printerr("media_kit: VideoOutput: Failed to make isolated EGL context current. Error: 0x%x\n", make_current_error);
-            software_reason = "the isolated EGL context could not be made current";
-          }
-          // Immuch360 (#1404, patch 10): Flutter's context comes back when it
-          // was current, GDK's when GDK had made it current, else none
-          isolated_egl_leave(self->egl_display, &saved);
-          // Immuch360 (patch 10): an output drawn in S/W keeps neither the
-          // texture nor the context of the H/W path
-          if (!hardware_acceleration_supported) {
-            g_clear_object(&self->texture_gl);
-            eglDestroyContext(self->egl_display, self->egl_context);
-            self->egl_context = EGL_NO_CONTEXT;
-          }
+        // as patch 1 asks on Windows. Patch 22: the whole hardware path tried
+        // again in ES 2.0 when any step of it fails in 3.0, as build 37 drew
+        // every video in ES 2.0 (isolated_egl_context_for)
+        EGLint version = 0;
+        const gchar* reason = NULL;
+        EGLContext context = isolated_egl_context_for(
+            self->egl_display, config, video_output_hardware_step, self,
+            &version, &reason);
+        if (context != EGL_NO_CONTEXT) {
+          self->egl_context = context;
+          self->client_version = version;
+          hardware_acceleration_supported = TRUE;
+        } else {
+          self->egl_context = EGL_NO_CONTEXT;
+          self->client_version = 0;
+          software_reason = reason;
         }
       } else {
         g_printerr("media_kit: VideoOutput: Could not obtain Flutter's EGL config.\n");
@@ -726,7 +724,13 @@ FlValue* video_output_set_projection(VideoOutput* self, FlValue* arguments) {
 FlValue* video_output_set_spatial(VideoOutput* self, FlValue* arguments) {
   std::optional<ProjectionSetup> setup =
       LinuxProjection::SpatialSetupOf(arguments);
-  FlValue* given = fl_value_lookup_string(arguments, "viewpoint");
+  // Patch 22 (the T1 audit): the arguments read as a map only once they are
+  // one, as the other handlers do (the plugin finds no output for anything
+  // else, so this is a guard, not a path a call takes)
+  FlValue* given = arguments != NULL &&
+                           fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
+                       ? fl_value_lookup_string(arguments, "viewpoint")
+                       : NULL;
   float viewpoint = 0.5f;
   const bool has_viewpoint =
       setup.has_value() && given != NULL &&
@@ -854,13 +858,28 @@ FlValue* video_output_set_stabilization(VideoOutput* self, FlValue* arguments) {
   return result;
 }
 
+// Immuch360 (patch 22): how mpv hands this output its frames, in the words of
+// the macOS plugin (patch 20): "TextureGL" for mpv's OpenGL renderer in the
+// isolated context, "TextureSW" for its software render API (no usable EGL
+// context, or hardware acceleration off), which draws at most
+// SW_RENDERING_MAX_WIDTH x SW_RENDERING_MAX_HEIGHT and runs none of mpv's
+// scalers: the app's sharper picture can do nothing there and says so
+static void video_output_add_frame_source(VideoOutput* self, FlValue* map) {
+  fl_value_set_string_take(
+      map, "frameSource",
+      fl_value_new_string(self->texture_gl != NULL ? "TextureGL"
+                                                   : "TextureSW"));
+}
+
 FlValue* video_output_projection_stats(VideoOutput* self, gboolean probe) {
   if (self->projection == NULL) {
     FlValue* map = fl_value_new_map();
     fl_value_set_string_take(map, "enabled", fl_value_new_bool(false));
+    video_output_add_frame_source(self, map);
     return map;
   }
   FlValue* map = self->projection->Stats(probe);
+  video_output_add_frame_source(self, map);
   if (probe) {
     video_output_request_draw(self);
   }

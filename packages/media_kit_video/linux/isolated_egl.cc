@@ -217,3 +217,49 @@ const gchar* isolated_egl_texture_sharing_problem(EGLDisplay display,
   glDeleteTextures(2, textures);
   return problem;
 }
+
+EGLContext isolated_egl_context_for(EGLDisplay display,
+                                    EGLConfig config,
+                                    IsolatedEglStep step,
+                                    gpointer data,
+                                    EGLint* version,
+                                    const gchar** reason) {
+  // Patch 22: ES 3.0 for renderer C, then the ES 2.0 of build 37 whatever made
+  // the 3.0 try fail (patch 19 fell back to 2.0 only when no 3.0 context could
+  // be made, and to mpv's software path for any later failure)
+  const EGLint versions[] = {3, 2};
+  *reason = "no isolated EGL context";
+  for (EGLint tried : versions) {
+    EGLContext context =
+        isolated_egl_create_context_version(display, config, tried);
+    if (context == EGL_NO_CONTEXT) {
+      *reason = "no isolated EGL context";
+      continue;
+    }
+    IsolatedEglSaved saved;
+    EGLint error = EGL_SUCCESS;
+    const gchar* problem = NULL;
+    if (isolated_egl_enter(display, context, &saved, &error)) {
+      problem = step(display, context, tried, data);
+    } else {
+      g_printerr(
+          "media_kit: VideoOutput: Failed to make isolated EGL context "
+          "current. Error: 0x%x\n",
+          error);
+      problem = "the isolated EGL context could not be made current";
+    }
+    isolated_egl_leave(display, &saved);
+    if (problem == NULL) {
+      *version = tried;
+      return context;
+    }
+    *reason = problem;
+    eglDestroyContext(display, context);
+    if (tried == 3) {
+      g_printerr(
+          "media_kit: VideoOutput: OpenGL ES 3.0: %s; OpenGL ES 2.0 next.\n",
+          problem);
+    }
+  }
+  return EGL_NO_CONTEXT;
+}

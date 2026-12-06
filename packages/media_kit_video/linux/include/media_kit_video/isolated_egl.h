@@ -1,5 +1,5 @@
 // Immuch360: an addition to the copy of media_kit_video (IMMUCH360-NOTE.md,
-// patch 10), under the MIT license of the package (LICENSE).
+// patches 10 and 22), under the MIT license of the package (LICENSE).
 //
 // The isolated EGL context of a video output, made current on a thread
 // whatever GDK left current there. Free of Flutter, so that
@@ -66,5 +66,27 @@ void isolated_egl_leave(EGLDisplay display, IsolatedEglSaved* saved);
 // isolated context current.
 const gchar* isolated_egl_texture_sharing_problem(EGLDisplay display,
                                                   EGLContext context);
+
+// Immuch360 (patch 22): one step of the hardware path of a video output, run
+// with |context| (OpenGL ES |version|) current: NULL when it went through, else
+// why not, for the log. A step that fails undoes what it made.
+typedef const gchar* (*IsolatedEglStep)(EGLDisplay display,
+                                        EGLContext context,
+                                        EGLint version,
+                                        gpointer data);
+
+// The isolated context in which |step| goes through: OpenGL ES 3.0 first, as
+// renderer C needs it, then ES 2.0 when the 3.0 context cannot be made, made
+// current, or |step| fails in it (as build 37 of the app drew every video in
+// ES 2.0). The context of a failed try is destroyed. Returns EGL_NO_CONTEXT
+// when neither went through, with the last reason in |reason|; else the
+// context, its version in |version|. What the thread had current is current
+// again after (isolated_egl_enter and isolated_egl_leave around each try).
+EGLContext isolated_egl_context_for(EGLDisplay display,
+                                    EGLConfig config,
+                                    IsolatedEglStep step,
+                                    gpointer data,
+                                    EGLint* version,
+                                    const gchar** reason);
 
 #endif  // ISOLATED_EGL_H_
