@@ -443,6 +443,8 @@ do {
     near(Double(frame), yawOf(stabilization.correction()) ?? 99, 1e-3, "no target time: frame \(frame)'s correction")
   }
   check(mpv.reads["container-fps"] == 1, "the frame period read once: \(mpv.reads["container-fps"] ?? 0)")
+  let untimed = stabilization.takeClockCounts()
+  check(untimed.frames == 9 && untimed.targets == 0, "9 frames timed, none with a target time: \(untimed)")
   // A redraw of a frame whose time is known reads nothing of mpv
   mpv.reads = [:]
   stabilization.frameKept(mpv.stabilizationReads)
@@ -464,6 +466,8 @@ do {
   mpv.now = base + 2 * 33333 + 2000
   mpv.timePos = 43.0 / 30
   near(43.0 / 30, stabilization.newFrame(mpv.stabilizationReads), 1e-12, "a target in nanoseconds, in time")
+  let timed = stabilization.takeClockCounts()
+  check(timed.frames == 3 && timed.targets == 3, "3 frames timed with their target time: \(timed)")
 
   // The switch off: no correction, the table kept; on again: the same table
   stabilization.apply(StabilizationChange(enabled: false, replaceTable: false, table: nil))

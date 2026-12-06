@@ -533,6 +533,7 @@ final class SpatialMetalOutput {
     let texelsPerPixel = renderer.texelsPerPixel
     let stabilizing = stabilization?.stabilizing ?? false
     let frameTime = stabilization?.frameTime ?? -1
+    let clockCounts = stabilization?.takeClockCounts() ?? (frames: 0, targets: 0)
     return locked {
       var map: [String: Any] = [
         "enabled": true,
@@ -583,6 +584,10 @@ final class SpatialMetalOutput {
         "stabilizedFrames": stabilizedFrames,
         "frameTime": frameTime,
         "stabilizing": stabilizing,
+        // macOS only: the new frames timed by the frame clock since the previous stats, and those of them mpv gave a
+        // target time with (MPV_RENDER_PARAM_NEXT_FRAME_INFO; without it the clock keeps time-pos)
+        "clockFrames": clockCounts.frames,
+        "clockTargets": clockCounts.targets,
       ]
       if let probe {
         map["probe"] = probe.map { Int($0) }

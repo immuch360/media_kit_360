@@ -75,11 +75,15 @@ final class SpatialMetalStabilization {
   private var framePeriodReads = 0
   // The time in seconds of the frame mpv drew last, which a redraw shows again; -1 when unknown
   private var keptFrameTime = -1.0
+  // The new frames timed since the stats last took them, and those of them mpv gave a target time with (the frame clock
+  // of a render context without MPV_RENDER_PARAM_NEXT_FRAME_INFO keeps time-pos)
+  private var timedFrames = 0
+  private var targetTimes = 0
 
   /// SetStabilization: the switch, and the table when [StabilizationChange.replaceTable]. A new table is a new video's:
   /// its frame period is read again.
   func apply(_ change: StabilizationChange) {
-    locked {
+    locked { () -> Void in
       enabled = change.enabled
       if change.replaceTable {
         table = change.table
@@ -100,7 +104,7 @@ final class SpatialMetalStabilization {
   @discardableResult
   func newFrame(_ reads: StabilizationReads) -> Double {
     guard stabilizing else {
-      locked {
+      locked { () -> Void in
         clock.reset()
         keptFrameTime = -1
       }
@@ -145,7 +149,22 @@ final class SpatialMetalStabilization {
     let target = reads.targetTime()
     let now = reads.now()
     let speed = reads.speed() ?? 1
-    return locked { clock.frameTime(timePos: timePos, target: target, now: now, speed: speed, period: period) }
+    return locked { () -> Double in
+      timedFrames += 1
+      targetTimes += target > 0 ? 1 : 0
+      return clock.frameTime(timePos: timePos, target: target, now: now, speed: speed, period: period)
+    }
+  }
+
+  /// The new frames timed with the frame period known since the previous call, and those of them that came with a
+  /// target time, for the stats
+  func takeClockCounts() -> (frames: Int, targets: Int) {
+    locked { () -> (frames: Int, targets: Int) in
+      let counts = (frames: timedFrames, targets: targetTimes)
+      timedFrames = 0
+      targetTimes = 0
+      return counts
+    }
   }
 
   private func locked<T>(_ block: () -> T) -> T {

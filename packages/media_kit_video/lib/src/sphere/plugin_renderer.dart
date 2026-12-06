@@ -536,9 +536,9 @@ class PluginRenderer {
   /// stacked in one player there, as on Linux, [pairingSupported] being Windows only).
   static bool get stitchSupported => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
-  /// Where renderer C stabilises a raw 360 video with its camera's motion ([setStabilization]): Windows and Linux. On
-  /// macOS the stitch is drawn without it ([setStabilization] is answered not ok there). [stabilizationSupportedOn]
-  /// gives the same rule for a system the caller names.
+  /// Where renderer C stabilises a raw 360 video with its camera's motion ([setStabilization]): wherever it stitches,
+  /// Windows, Linux, and macOS since patch 23 (the Swift port of stabilization.h, the correction drawn by the Metal port
+  /// of the stitches). [stabilizationSupportedOn] gives the same rule for a system the caller names.
   static bool get stabilizationSupported {
     final system = _system;
     return !kIsWeb && system != null && stabilizationSupportedOn(system);
@@ -547,7 +547,7 @@ class PluginRenderer {
   /// [stabilizationSupported] on [platform]: the app's gate asks it of defaultTargetPlatform, which its tests set, so
   /// that a test of the gate tells every system apart wherever it runs
   static bool stabilizationSupportedOn(TargetPlatform platform) => switch (platform) {
-        TargetPlatform.windows || TargetPlatform.linux => true,
+        TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS => true,
         _ => false,
       };
 
