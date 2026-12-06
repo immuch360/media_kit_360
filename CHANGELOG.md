@@ -1,7 +1,15 @@
 # Changelog
 
-## Next (branch `spatial-linux`, not tagged)
+## Next (branch `next-1.5`, to be tagged 1.5.0)
 
+- **The 360 view on macOS, in Metal (IMMUCH360-NOTE.md, patch 20).** `SetProjection` with an equirectangular frame
+  (a 360 video, one eye of a 3D 360 one, a VR180 eye) is drawn on macOS by renderer C's viewport in Metal, from the
+  frame mpv drew, read in place (no copy) from the pixel buffers of TextureSW and TextureHW: the eye and the part of
+  the sphere it covers, Catmull-Rom while the view rests, four reads where the view shrinks the frame, bilinear while
+  it moves, never a texel of the other eye. `ProjectionStats` answers in renderer C's shape, with `copiedFrames` and
+  `frameSource`. In Dart, `PluginRenderer.supported` is true on macOS and `PluginTier.startFor` reads Metal's device
+  names. The CI checks the views against a sphere on the arm64 and Intel Mac runners (an "Apple Paravirtual device").
+  Not yet on a Mac with a real GPU (TextureHW, VideoToolbox).
 - **The Spatial 2.5D passes on Linux (IMMUCH360-NOTE.md, patch 21).** `SetSpatial`, `SetViewpoint`,
   `SetSpatialDebug` and `SpatialStats` answered by the Linux plugin with the passes of Windows
   (`common/renderer/spatial_renderer.cc`, built through libepoxy), on renderer C of patch 19: drawn on Flutter's
@@ -10,7 +18,31 @@
   videos, VR180 and 3D 360. The CI runs the passes as the Linux plugin builds them on Mesa (each extreme viewpoint
   against its eye, a 3D 360 frame against renderer C's view of each eye, VR180), and the example's new integration
   test plays a stereo clip through them on a virtual screen. Tried on Mesa's software renderer in CI, and on an
-  Intel Iris Xe (Mesa iris) by hand: not yet on NVIDIA's EGL, nor on a Wayland desktop.
+  Intel Iris Xe (Mesa iris, on the sway Wayland compositor) by hand: not yet on NVIDIA's EGL, nor on KDE
+  or GNOME Wayland.
+- **Renderer C's stitches of the raw 360 cameras on macOS, in Metal (IMMUCH360-NOTE.md, patch 22).** The fisheye
+  pairs (Mei, equidistant, Kannala-Brandt) and the two EAC tracks of a GoPro .360 drawn on macOS by a line by line
+  port of `projection_shaders.h` to the Metal Shading Language, with the uniforms the Dart sends, both streams of a
+  stacked frame or one lens alone, and the frame capped at the widest texture the device takes.
+  `SetProjection`'s typed lists are read by their element type, in the nested map of the uniforms too.
+  `PluginRenderer.stitchSupported` is true on macOS. The CI draws the same fixtures (the app's plans of an Insta360
+  X3, a DJI Osmo 360, an Insta360 split pair and a GoPro MAX) with renderer C on Mesa and with the Metal port on both
+  Mac runners, and compares them picture with picture. Two players for one raw file stay Windows only. Not yet on a
+  Mac with a real GPU, nor with a real camera's file on a Mac.
+- **The stabilisation of raw 360 videos on macOS (IMMUCH360-NOTE.md, patch 23).** `SetStabilization` answered on
+  macOS as on Windows and Linux: `common/renderer/stabilization.h` ported to Swift with the test vectors of its C++
+  test, the time of each frame read from mpv before it is drawn (time-pos, container-fps, the target time of
+  `MPV_RENDER_PARAM_NEXT_FRAME_INFO`), and the correction drawn by the Metal stitch. `ProjectionStats` gains
+  `stabilizedFrames`, `frameTime` and `stabilizing` (and `clockFrames`, `clockTargets` on macOS).
+  `PluginRenderer.stabilizationSupported` is true on macOS, and `stabilizationSupportedOn(TargetPlatform)` gives the
+  rule for a system the caller names. Checked on both Mac runners against renderer C's corrected pictures on Mesa. Not
+  yet on a Mac with a real GPU, nor with a real camera's motion track.
+- **Linux parity fixes (IMMUCH360-NOTE.md, patch 24).** The hardware path of a video output is tried again in OpenGL
+  ES 2.0 when any step of it fails in the 3.0 context, before mpv's software path. `ProjectionStats` tells
+  `frameSource` on Linux ("TextureGL" or "TextureSW"), with or without a projection, and
+  `ProjectionStats.softwareFrames` says it in Dart. `SetSpatial` reads its viewpoint only from arguments that are a
+  map. Checked by a native test of the retry and by the example built for Linux in CI. Not yet on a driver that makes
+  an ES 3.0 context and fails a later step.
 
 ## Next (branch `sphere-linux`, not tagged)
 
