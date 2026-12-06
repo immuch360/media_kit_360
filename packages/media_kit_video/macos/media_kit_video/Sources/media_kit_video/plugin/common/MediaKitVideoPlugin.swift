@@ -77,8 +77,9 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
           fov: MediaKitVideoPlugin.floatOf(args["fov"], 90),
           sharp: (args["sharp"] as? NSNumber)?.boolValue ?? true
         ))
-    // Immuch360 (IMMUCH360-NOTE.md, patch 20): renderer C's 360 view, in Metal; the stabilisation and two players for
-    // one raw file are not on macOS yet, and are answered not ok rather than not implemented
+    // Immuch360 (IMMUCH360-NOTE.md, patches 20 and 22): renderer C's 360 view and its stitches of the raw 360 cameras,
+    // in Metal; the stabilisation and two players for one raw file are not on macOS yet, and are answered not ok rather
+    // than not implemented
     case "VideoOutputManager.SetProjection":
       handleSetProjectionMethodCall(call.arguments, result)
     case "VideoOutputManager.ProjectionStats":

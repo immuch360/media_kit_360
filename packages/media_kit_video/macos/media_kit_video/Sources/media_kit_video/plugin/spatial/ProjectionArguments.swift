@@ -15,14 +15,44 @@ enum ProjectionTypedList {
 }
 
 enum ProjectionArguments {
-  /// [arguments] with their typed lists as [Double] ([typed] gives the bytes of a typed list, nil for any other value)
+  /// [arguments] with every typed list made a plain list by its element type ([typed] gives the bytes and the type of
+  /// a typed list, nil for any other value), in nested maps too (the uniforms of a stitch): a Float64List
+  /// or a Float32List as [Double], an Int32List or an Int64List as [Int], a Uint8List left as it is. Patch 22: the
+  /// size of a list in bytes says nothing of its type (an Int64List is 8 bytes a value as a Float64List is).
   static func unpack(_ arguments: [String: Any], typed: (Any) -> (data: Data, type: ProjectionTypedList)?) -> [String: Any] {
-    var plain = arguments
+    var plain: [String: Any] = [:]
     for (key, value) in arguments {
-      guard let (data, _) = typed(value) else { continue }
-      guard data.count % MemoryLayout<Double>.size == 0 else { continue }
-      plain[key] = data.withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
+      plain[key] = unpackValue(value, typed: typed)
     }
     return plain
+  }
+
+  private static func unpackValue(_ value: Any, typed: (Any) -> (data: Data, type: ProjectionTypedList)?) -> Any {
+    if let (data, type) = typed(value) {
+      return numbers(data, type) ?? value
+    }
+    if let map = value as? [String: Any] {
+      return unpack(map, typed: typed)
+    }
+    return value
+  }
+
+  /// The values of a typed list of [type] held in [data]; nil for bytes (a Uint8List) and for a size that is no whole
+  /// number of values
+  static func numbers(_ data: Data, _ type: ProjectionTypedList) -> Any? {
+    func values<T>(_: T.Type) -> [T]? {
+      let size = MemoryLayout<T>.size
+      guard data.count % size == 0 else { return nil }
+      return data.withUnsafeBytes { raw in
+        (0..<(data.count / size)).map { raw.loadUnaligned(fromByteOffset: $0 * size, as: T.self) }
+      }
+    }
+    switch type {
+    case .float64: return values(Double.self)
+    case .float32: return values(Float.self)?.map(Double.init)
+    case .int32: return values(Int32.self)?.map(Int.init)
+    case .int64: return values(Int64.self)?.map(Int.init)
+    case .uInt8: return nil
+    }
   }
 }

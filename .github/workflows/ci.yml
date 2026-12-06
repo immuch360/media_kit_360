@@ -315,7 +315,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The shaders embedded from SpatialShaders.metal
+      - name: The shaders embedded from their Metal sources (SpatialShaders.metal, ProjectionShaders.metal)
         run: python3 spatial/embed_shaders.py --check
 
       - name: The plugin's Swift type checked

@@ -1,5 +1,6 @@
-// Immuch360 (IMMUCH360-NOTE.md, patches 18 and 20): the Spatial 2.5D passes of one player on macOS, or renderer C's
-// 360 view (a setup made by Setup.projection(from:) from SetProjection's arguments: the viewport pass alone).
+// Immuch360 (IMMUCH360-NOTE.md, patches 18, 20 and 22): the Spatial 2.5D passes of one player on macOS, or renderer C's
+// 360 view (a setup made by Setup.projection(from:) from SetProjection's arguments: the viewport pass alone for an
+// equirectangular frame, the Metal port of renderer C's stitches for the raw frame of a 360 camera).
 //
 // mpv draws each frame at the frame size chosen here (the video's shape, capped as the setup asks) into the pixel
 // buffers of TextureHW (OpenGL) or TextureSW (software); this object reads the newest one as a Metal texture
@@ -35,11 +36,15 @@ final class SpatialMetalOutput {
     var projection = false
     var eye = SpatialMetalRenderer.wholeFrame
     var crop = SpatialMetalRenderer.wholeFrame
+    /// Immuch360, patch 22: renderer C's stitch of a raw 360 frame (SetProjection's kinds 1 and 2), nil for kind 0
+    var stitch: SpatialMetalStitch?
 
     /// The setup of renderer C's SetProjection (ProjectionSetup.toArguments of lib/src/projection_output.dart): kind
-    /// 0, an equirectangular frame, is drawn here; the stitches (kinds 1 and 2) and the flat film of the headset view
-    /// (kind 4) are not yet, and give the reason instead. Lists come as [Double] (the plugin unpacks Flutter's
-    /// Float64List first) or [NSNumber].
+    /// 0, an equirectangular frame, and the stitches of the raw 360 cameras (kind 1, a fisheye pair; kind 2, the EAC
+    /// pair of a GoPro: their streams in the frame, those decoded, and the uniforms of the lenses or faces by name)
+    /// are drawn here; the flat film of the headset view (kind 4) and two players for one raw file are not, and give
+    /// the reason instead. Lists come as [Double] (the plugin unpacks Flutter's typed lists first, by their element
+    /// type), [Int] or [NSNumber].
     static func projection(from arguments: [String: Any]) -> (setup: Setup?, reason: String?) {
       func int(_ key: String, _ fallback: Int) -> Int {
         if let number = arguments[key] as? NSNumber { return number.intValue }
@@ -47,21 +52,14 @@ final class SpatialMetalOutput {
         return fallback
       }
       func rect(_ key: String) -> SIMD4<Float>? {
-        let values: [Double]
-        if let doubles = arguments[key] as? [Double] {
-          values = doubles
-        } else if let numbers = arguments[key] as? [NSNumber] {
-          values = numbers.map { $0.doubleValue }
-        } else {
-          return nil
-        }
-        guard values.count == 4, values.allSatisfy({ $0.isFinite }), values[2] > 0, values[3] > 0 else { return nil }
+        guard let values = numbers(arguments[key]), values.count == 4, values.allSatisfy({ $0.isFinite }),
+          values[2] > 0, values[3] > 0
+        else { return nil }
         return SIMD4<Float>(Float(values[0]), Float(values[1]), Float(values[2]), Float(values[3]))
       }
       let kind = int("kind", 0)
-      guard kind == 0 else {
-        let name = [1: "the stitch of a raw fisheye pair", 2: "the stitch of a raw EAC pair", 4: "a flat film"][kind]
-          ?? "kind \(kind)"
+      guard kind == 0 || kind == 1 || kind == 2 else {
+        let name = [4: "a flat film"][kind] ?? "kind \(kind)"
         return (nil, "not on this system yet: \(name) is drawn on Windows and Linux")
       }
       if (arguments["partnerStream"] as? NSNumber)?.boolValue == true || (arguments["secondary"] as? NSNumber)?.boolValue == true {
@@ -70,8 +68,25 @@ final class SpatialMetalOutput {
       var setup = Setup()
       setup.projection = true
       setup.layout = .none
-      setup.equirect = true
+      setup.equirect = kind == 0
       setup.halfSphere = false
+      if kind != 0 {
+        // Renderer C's ProjectionSetup: the streams side by side in the frame, which are decoded (one lens mode), and
+        // the uniforms by name; a value that is no finite number is left out, as a list of the wrong size is
+        var uniforms: [String: [Float]] = [:]
+        for (name, value) in (arguments["uniforms"] as? [String: Any]) ?? [:] {
+          if let values = numbers(value), values.allSatisfy({ $0.isFinite }) {
+            uniforms[name] = values.map { Float($0) }
+          }
+        }
+        let enabled = numbers(arguments["streamsEnabled"]) ?? [1, 1]
+        setup.stitch = SpatialMetalStitch(
+          kind: kind,
+          tracks: max(1, int("tracks", 1)),
+          enabled: SIMD2<Float>(
+            Float(enabled.count > 0 ? enabled[0] : 1), Float(enabled.count > 1 ? enabled[1] : 1)),
+          uniforms: uniforms)
+      }
       setup.quality = .low
       setup.adaptive = false
       setup.eye = rect("eye") ?? SpatialMetalRenderer.wholeFrame
@@ -82,6 +97,15 @@ final class SpatialMetalOutput {
       setup.outputHeight = max(1, int("outputHeight", 1))
       setup.maxOutputHeight = max(2, int("maxOutputHeight", 1440))
       return (setup, nil)
+    }
+
+    /// A list of numbers as SetProjection's arguments hold it once unpacked: [Double], [Int] or [NSNumber]
+    static func numbers(_ value: Any?) -> [Double]? {
+      if let doubles = value as? [Double] { return doubles }
+      if let whole = value as? [Int] { return whole.map(Double.init) }
+      if let floats = value as? [Float] { return floats.map(Double.init) }
+      if let numbers = value as? [NSNumber] { return numbers.map { $0.doubleValue } }
+      return nil
     }
 
     /// The arguments of VideoOutputManager.SetSpatial
@@ -112,6 +136,10 @@ final class SpatialMetalOutput {
   private(set) var setup: Setup
   let renderer: SpatialMetalRenderer
   private let device: MTLDevice
+  /// Immuch360, patch 22: the widest side of a texture this device takes (16384 on the Apple GPUs of family 3 and
+  /// later and on the Mac family 2, else 8192): mpv's frame is never drawn wider, so a frame too wide for the device
+  /// (two 5.7K streams stacked are 11,520 pixels) comes smaller rather than black
+  let maxTextureSide: Int
   private let textureCache: CVMetalTextureCache?
 
   // The three output buffers, drawn in turn; [current] is the one Flutter shows
@@ -160,16 +188,34 @@ final class SpatialMetalOutput {
       return (nil, reason)
     }
     let output = SpatialMetalOutput(device: device, renderer: renderer, setup: setup)
+    if let problem = output.prepare() {
+      return (nil, problem)
+    }
     if let viewpoint {
       output.setViewpoint(viewpoint)
     }
     return (output, reason)
   }
 
+  /// Makes what the setup draws with when it is not made yet (the pipeline of a stitch): nil when ready, else why not
+  func prepare() -> String? {
+    guard let stitch = setup.stitch else { return nil }
+    return renderer.prepareStitch(kind: stitch.kind)
+  }
+
+  /// The widest side of a 2D texture [device] takes
+  static func widestTextureSide(of device: MTLDevice) -> Int {
+    if #available(macOS 10.15, *), device.supportsFamily(.apple3) || device.supportsFamily(.mac2) {
+      return 16384
+    }
+    return 8192
+  }
+
   private init(device: MTLDevice, renderer: SpatialMetalRenderer, setup: Setup) {
     self.device = device
     self.renderer = renderer
     self.setup = setup
+    maxTextureSide = Self.widestTextureSide(of: device)
     var cache: CVMetalTextureCache?
     if CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) != kCVReturnSuccess {
       cache = nil
@@ -183,6 +229,7 @@ final class SpatialMetalOutput {
   func apply(_ newSetup: Setup) {
     if newSetup.layout != setup.layout || newSetup.equirect != setup.equirect
       || newSetup.halfSphere != setup.halfSphere || newSetup.eye != setup.eye || newSetup.crop != setup.crop
+      || newSetup.stitch != setup.stitch
     {
       settled = false
     }
@@ -197,6 +244,7 @@ final class SpatialMetalOutput {
       ? newSetup.crop
       : (newSetup.halfSphere ? SpatialMetalRenderer.halfSphereCrop : SpatialMetalRenderer.wholeFrame)
     renderer.adaptiveQuality = newSetup.adaptive
+    renderer.stitch = newSetup.stitch
   }
 
   // MARK: - From the platform thread
@@ -219,7 +267,8 @@ final class SpatialMetalOutput {
   // MARK: - Sizes
 
   /// The size mpv draws the frame at: the video's shape, at most [Setup.maxFrameWidth] wide and
-  /// [Setup.maxFramePixels] pixels, even
+  /// [Setup.maxFramePixels] pixels, and no side longer than the device takes ([maxTextureSide], as renderer C caps its
+  /// intermediate texture at GL_MAX_TEXTURE_SIZE), even
   func frameSize(video: CGSize) -> CGSize {
     let width = Double(video.width)
     let height = Double(video.height)
@@ -227,13 +276,15 @@ final class SpatialMetalOutput {
     let scale = min(
       1,
       Double(setup.maxFrameWidth) / width,
-      (Double(setup.maxFramePixels) / (width * height)).squareRoot()
+      (Double(setup.maxFramePixels) / (width * height)).squareRoot(),
+      Double(maxTextureSide) / max(width, height)
     )
     return CGSize(width: Self.even(width * scale), height: Self.even(height * scale))
   }
 
   /// The size of the output for a frame of [frame]: a flat video takes the shape of one eye as it is seen, inside the
-  /// box of the setup; an equirectangular one the box. At most [Setup.maxOutputHeight] lines, the shape kept.
+  /// box of the setup; an equirectangular one and a stitch the box. At most [Setup.maxOutputHeight] lines, the shape
+  /// kept.
   func outputSize(frame: CGSize) -> CGSize {
     var boxWidth = Double(setup.outputWidth)
     var boxHeight = Double(setup.outputHeight)
@@ -241,7 +292,7 @@ final class SpatialMetalOutput {
       boxWidth *= Double(setup.maxOutputHeight) / boxHeight
       boxHeight = Double(setup.maxOutputHeight)
     }
-    if setup.equirect || frame.width < 1 || frame.height < 1 {
+    if setup.equirect || setup.stitch != nil || frame.width < 1 || frame.height < 1 {
       return CGSize(width: Self.even(boxWidth), height: Self.even(boxHeight))
     }
     let eyes = SpatialMetalRenderer.eyeRects(for: setup.layout)
@@ -506,6 +557,8 @@ final class SpatialMetalOutput {
         "showDisparity": debug,
         // Immuch360, patch 20: renderer C's 360 view, the way mpv's frames come, and the frames copied on their way
         "projection": setup.projection,
+        // Immuch360, patch 22: renderer C's kind drawn (0 an equirectangular frame, 1 and 2 the stitches)
+        "kind": setup.stitch?.kind ?? 0,
         "frameSource": frameSource,
         "copiedFrames": copiedFrames,
         "texelsPerPixel": Double(texelsPerPixel),
@@ -535,7 +588,7 @@ final class SpatialMetalOutput {
 
   /// The eye in the frame mpv draws, in pixels (the view of each eye for an equirectangular video)
   private func eyeSize() -> (width: Int, height: Int) {
-    if setup.equirect {
+    if setup.equirect || setup.stitch != nil {
       return (Int(outputSize.width), Int(outputSize.height))
     }
     let rect = SpatialMetalRenderer.eyeRects(for: setup.layout).left

@@ -35,7 +35,8 @@ String _number(double value) => value == value.roundToDouble() && value.abs() < 
 String fixturesText(Directory folder) {
   final out = StringBuffer()
     ..writeln('# Written by test/sphere/stitch_fixtures_test.dart from common/renderer/test/stitch_fixtures/*.json:')
-    ..writeln('# what PluginProjection.raw makes of each rawProjection, as the plugin receives it. Do not edit by hand.')
+    ..writeln(
+        '# what PluginProjection.raw makes of each rawProjection, as the plugin receives it. Do not edit by hand.')
     ..writeln('# view NAME YAW PITCH FOV SHARP WIDTH HEIGHT')
     ..writeln('# fixture NAME, then kind, tracks, enabled, frame WIDTH HEIGHT, uniform NAME VALUES..., end');
   for (final (name, yaw, pitch, fov, sharp, width, height) in _views) {

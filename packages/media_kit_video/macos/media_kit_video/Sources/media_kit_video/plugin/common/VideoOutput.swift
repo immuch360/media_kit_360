@@ -262,10 +262,11 @@ public class VideoOutput: NSObject {
     return _enableMetal(SpatialMetalOutput.Setup.from(arguments), viewpoint: viewpoint)
   }
 
-  /// Renderer C's 360 view on macOS (IMMUCH360-NOTE.md, patch 20): the arguments of VideoOutputManager.SetProjection;
-  /// kind 0 (an equirectangular frame) is drawn by the viewport pass of the Metal output, the other kinds are answered
-  /// not ok with their reason (and a projection that was on goes off, as on Windows: the player draws flat). The
-  /// answer is ProjectionResult's, with the device's name in glRenderer.
+  /// Renderer C's 360 view on macOS (IMMUCH360-NOTE.md, patches 20 and 22): the arguments of
+  /// VideoOutputManager.SetProjection; kind 0 (an equirectangular frame) is drawn by the viewport pass of the Metal
+  /// output, kinds 1 and 2 (the stitches of the raw 360 cameras) by the Metal port of renderer C's stitches, the other
+  /// kinds are answered not ok with their reason (and a projection that was on goes off, as on Windows: the player
+  /// draws flat). The answer is ProjectionResult's, with the device's name in glRenderer.
   public func setProjection(_ arguments: [String: Any], completion: @escaping ([String: Any]) -> Void) {
     worker.enqueue { [weak self] in
       guard let that = self else {
@@ -305,6 +306,12 @@ public class VideoOutput: NSObject {
     var reason = ""
     if let existing = spatialOutput, existing.setup.projection == setup.projection {
       existing.apply(setup)
+      // Patch 22: the pipeline of a stitch is made the first time one is set up; one that cannot be made leaves the
+      // player flat, with the reason
+      if let problem = existing.prepare() {
+        _disableMetal()
+        return ["ok": false, "reason": problem]
+      }
       if let viewpoint {
         existing.setViewpoint(viewpoint)
       }

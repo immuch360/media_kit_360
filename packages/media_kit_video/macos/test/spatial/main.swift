@@ -950,6 +950,48 @@ func drawStitch(_ fixture: StitchFixture, _ views: [StitchView], frame: CVPixelB
   return drawn
 }
 
+// 15b. The uniforms of a stitch as Metal reads them: the Swift structure laid out as ProjectionStitchUniforms of
+// ProjectionShaders.metal (float3x3 three columns of 16 bytes, float4), and a list of the wrong size left out, as
+// OpenGL refuses a glUniform of the wrong size
+let layout: [(String, Int?)] = [
+  ("uViewToSphere", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uViewToSphere)),
+  ("uTanFov", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uTanFov)),
+  ("view", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.view)),
+  ("streams", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.streams)),
+  ("stabilize", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.stabilize)),
+  ("uCorrection", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uCorrection)),
+  ("uViewToLens0", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uViewToLens0)),
+  ("uViewToLens1", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uViewToLens1)),
+  ("uIntr0", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uIntr0)),
+  ("uIntr1", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uIntr1)),
+  ("uK0", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uK0)),
+  ("uK1", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uK1)),
+  ("uX0", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uX0)),
+  ("uX1", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uX1)),
+  ("uRegion0", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uRegion0)),
+  ("uRegion1", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uRegion1)),
+  ("lenses", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.lenses)),
+  ("model", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.model)),
+  ("uTheta", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uTheta)),
+  ("uViewToCamera", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uViewToCamera)),
+  ("uFace", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uFace)),
+  ("uFaceSlot", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uFaceSlot)),
+  ("uEac", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.uEac)),
+  ("eac", MemoryLayout.offset(of: \SpatialMetalStitchUniforms.eac)),
+  ("end", MemoryLayout<SpatialMetalStitchUniforms>.stride),
+]
+let metalLayout = SpatialMetalStitchUniforms.metalOffsets
+check(
+  layout.map { $0.0 } == metalLayout.map { $0.0 } && zip(layout, metalLayout).allSatisfy { $0.1 == $1.1 },
+  "the uniforms of a stitch laid out as Metal reads them: \(layout.map { "\($0.0) \($0.1 ?? -1)" }.joined(separator: ", "))")
+let wrongSize = SpatialMetalStitch(
+  kind: 1, tracks: 2, enabled: SIMD2(1, 0), uniforms: ["uSquare": [384], "uTheta": [1, 2, 3, 4], "uIntr0": [1, 2, 3, 4]]
+).baseUniforms()
+check(
+  wrongSize.model.y == 384 && wrongSize.uTheta == SIMD4<Float>() && wrongSize.uIntr0 == SIMD4<Float>(1, 2, 3, 4)
+    && wrongSize.streams == SIMD4<Float>(2, 1, 0, 0),
+  "the uniforms set by name, a list of the wrong size left out (\(wrongSize.uTheta)), the streams \(wrongSize.streams)")
+
 // 16. The setup of the stitches: kinds 1 and 2 drawn, with their streams and uniforms; the flat film of the headset
 // view and two players for one raw file still refused
 let fixturesPath = ProcessInfo.processInfo.environment["STITCH_FIXTURES"] ?? "../common/renderer/test/stitch_fixtures.txt"

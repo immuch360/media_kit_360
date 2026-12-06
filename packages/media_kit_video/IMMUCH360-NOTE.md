@@ -597,3 +597,38 @@ mismatch on a hybrid GPU machine.
    app's test of the passes in a built app, plays a side by side clip in the example built for Linux on Xvfb, through
    `SetSpatial`, and checks the views at p = 0, 1 and 0.5 on the middle row, the settling of the paused frame, the
    disparity map and a VR180 eye. Not tried on NVIDIA's EGL, nor on a Wayland desktop, by the CI.
+
+22. macOS, renderer C's stitches of the raw 360 cameras in Metal (`macos/spatial/ProjectionShaders.metal` and
+   `embed_shaders.py`; `macos/media_kit_video/Sources/media_kit_video/plugin/spatial/`: `ProjectionMetalShaders.swift`,
+   `SpatialMetalStitch.swift`, `ProjectionArguments.swift`, `SpatialMetalRenderer.swift`, `SpatialMetalOutput.swift`;
+   `plugin/common/VideoOutput.swift`, `MediaKitVideoPlugin.swift`; `macos/test/spatial/main.swift`,
+   `macos/test/typecheck/FlutterMacOS.swift`; `linux/test/stitch_reference.cc`, `common/renderer/test/stitch_fixtures`;
+   `lib/src/sphere/plugin_renderer.dart`; 6 December 2026; Immuch360 desktop parity plan, lot S2). `SetProjection`
+   with kind 1 (a fisheye pair: Mei, equidistant, Kannala-Brandt) or 2 (the two EAC tracks of a GoPro .360) is drawn
+   on macOS by a line by line port of renderer C's GLSL (`kFragmentCommon`, `kFragmentStreams`, `kFragmentFisheye`,
+   `kFragmentEac`, `kFragmentMain` of `projection_shaders.h`) to the Metal Shading Language, from mpv's frame straight
+   into the output, as renderer C draws from its intermediate texture: the same names, constants and steps, the
+   frame sampled as renderer C samples it (linear, repeating across, clamped at the poles), Catmull-Rom at rest and the
+   four reads where the view shrinks the frame, black where no lens or face sees. The uniforms come by the names the
+   Dart sends (`uViewToLens0`, `uIntr0`, `uK0`, `uRegion0`, `uFace0`, `uFaceSlot0`, `uEac`, `uTrackSize`, ...), each
+   set only when its list has the size of its type, as `glUniform*` refuses another; they go to the pass in one buffer
+   (`SpatialMetalStitchUniforms`, laid out as the Metal structure, which the test checks field by field). `tracks`
+   (streams side by side in the frame: 2 once lavfi-complex stacked two tracks) and `streamsEnabled` (one lens mode,
+   the other half of the sphere black) are read; two players for one raw file (`partnerStream`, `secondary`) are
+   Windows only and stay answered not ok, as the flat film of the headset view (kind 4) and `SetStabilization`. The
+   library of the stitches is compiled without fast math the first time a stitch is set up, a pipeline per kind; one
+   that cannot be made answers not ok with the reason. The frame mpv draws is never wider than the device takes
+   (16384 on an Apple GPU of family 3 and later and on the Mac family 2, else 8192, as renderer C caps its texture at
+   `GL_MAX_TEXTURE_SIZE`): a frame too wide comes smaller, not black. `ProjectionStats` gains `kind`; a stitch's
+   texels per pixel are renderer C's (the frame's width is the whole sphere). `SetProjection`'s typed lists are now
+   read by their element type (`FlutterStandardTypedData.type`: a Float64List or Float32List as doubles, an Int32List
+   or Int64List as whole numbers, a Uint8List left as it is), in the nested map of the uniforms too; until now any
+   list whose size was a multiple of 8 bytes became doubles. In Dart, `PluginRenderer.stitchSupported` is true on
+   macOS; `stabilizationSupported` stays Windows and Linux (it followed `stitchSupported`). Checked in CI: a new job
+   draws every fixture of `common/renderer/test/stitch_fixtures.txt` (the rawProjection JSONs the Immuch360 app sends
+   for an X3 side by side file, a DJI Osmo 360 file of two tracks stacked and one lens alone, an Insta360 split pair
+   of the equidistant model stacked, a GoPro MAX file stacked and one track alone, written by the app's own plans and
+   turned into uniforms by `test/sphere/stitch_fixtures_test.dart`) at eight views with renderer C as the Linux plugin
+   builds it, on Mesa's llvmpipe (`linux/test/stitch_reference.cc`); the macOS jobs (arm64 and Intel, both an "Apple
+   Paravirtual device") draw the same frames and views through the Metal port and compare picture with picture, both
+   kept as artifacts. Not tried on a Mac with a real GPU, nor with a real camera's file on a Mac.
