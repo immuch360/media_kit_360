@@ -70,6 +70,16 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -I.. projection_view_test.cc -o "$RUNNER_TEMP/projection_view_test"
           "$RUNNER_TEMP/projection_view_test"
 
+      # The frame counter of the video outputs (common/renderer/frame_counter.h, patch 25): new video frames per take
+      # of the texture by Flutter (shown, repeated, drawn over), what waits across reads, the A/V offset, the flags of
+      # mpv's next frame, and the threads of the plugins counting each frame once (ThreadSanitizer)
+      - name: Frame counter tests
+        working-directory: packages/media_kit_video/common/renderer/test
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=thread -I.. frame_counter_test.cc -pthread \
+            -o "$RUNNER_TEMP/frame_counter_test"
+          "$RUNNER_TEMP/frame_counter_test"
+
       # Renderer C's shared folder (patch 16) stays portable: no Windows, Direct3D or Windows-only header in it
       - name: Renderer C's portable files
         working-directory: packages/media_kit_video/common/renderer

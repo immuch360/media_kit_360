@@ -1,0 +1,123 @@
+// The Dart side of the frame counter of the video outputs (packages/media_kit_video/lib/src/frame_counts.dart,
+// IMMUCH360-NOTE.md patch 25), without the plugin: the call put on the channel, the counts read back, the line of a
+// log, and a platform whose plugin does not count (macOS, or a plugin older than the counter).
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.alexmercerind/media_kit_video');
+  final calls = <MethodCall>[];
+  Object? answer;
+
+  void answerWith(Object? value) {
+    answer = value;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return answer;
+    });
+  }
+
+  setUp(calls.clear);
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  });
+
+  test('the counts of a span, read for one player', () async {
+    answerWith({
+      'armed': true,
+      'spanMs': 2000.0,
+      'takes': 120,
+      'newFrames': 61,
+      'shown': 59,
+      'repeated': 61,
+      'dropped': 1,
+      'pending': 1,
+      'mostPerTake': 2,
+      'avSamples': 61,
+      'avLastMs': 2.5,
+      'avMeanMs': 1.26,
+      'avLargestMs': -8.0,
+      'frameDropCount': 3,
+      'decoderFrameDropCount': 0,
+      'voDelayedFrameCount': 4,
+      'mistimedFrameCount': 5,
+    });
+    final counts = await VideoFrameCounter.read(42);
+    expect(calls.single.method, 'VideoOutputManager.FrameCounts');
+    expect(calls.single.arguments, {'handle': 42});
+    expect(counts, isNotNull);
+    counts!;
+    expect(counts.started, isFalse);
+    expect(counts.span, const Duration(seconds: 2));
+    expect(counts.takes, 120);
+    expect(counts.newFrames, 61);
+    expect(counts.shown, 59);
+    expect(counts.repeated, 61);
+    expect(counts.dropped, 1);
+    expect(counts.pending, 1);
+    expect(counts.mostPerTake, 2);
+    expect(counts.avSamples, 61);
+    expect(counts.avLastMs, 2.5);
+    expect(counts.avMeanMs, 1.26);
+    expect(counts.avLargestMs, -8.0);
+    expect(counts.frameDropCount, 3);
+    expect(counts.decoderFrameDropCount, 0);
+    expect(counts.voDelayedFrameCount, 4);
+    expect(counts.mistimedFrameCount, 5);
+    expect(
+      counts.describe(flutterFrames: 125),
+      '125 Flutter frames in 2.0 s; the texture taken 120 times: 59 with a new video frame, 61 without one; 61 new '
+      'video frames: 59 shown, 1 drawn over before Flutter took it, 1 waiting; at most 2 in one take; A/V offset last '
+      '2.5 ms, mean 1.3 ms, largest -8.0 ms (61 readings); mpv since the file opened: 3 frames dropped, 0 dropped by '
+      'the decoder, 4 delayed, 5 mistimed',
+    );
+  });
+
+  test('the first read starts the counter', () async {
+    answerWith({'armed': false, 'spanMs': 0.0, 'takes': 0, 'newFrames': 0});
+    final counts = (await VideoFrameCounter.read(7))!;
+    expect(counts.started, isTrue);
+    expect(counts.takes, 0);
+    expect(counts.avSamples, 0);
+    expect(counts.avMeanMs, isNull, reason: 'no reading of the offset');
+    expect(counts.frameDropCount, isNull, reason: 'mpv did not say');
+    expect(counts.describe(), 'the counter starts now');
+  });
+
+  test('a span without audio has no offset, and the line says so', () async {
+    answerWith({
+      'armed': true,
+      'spanMs': 1000.0,
+      'takes': 30,
+      'newFrames': 30,
+      'shown': 30,
+      'repeated': 0,
+      'dropped': 0,
+      'pending': 0,
+      'mostPerTake': 1,
+      'avSamples': 0,
+    });
+    final counts = (await VideoFrameCounter.read(7))!;
+    expect(counts.avLastMs, isNull);
+    expect(
+      counts.describe(),
+      'the texture taken 30 times in 1.0 s: 30 with a new video frame, 0 without one; 30 new video frames: 30 shown, '
+      '0 drawn over before Flutter took it, 0 waiting; at most 1 in one take; no A/V offset (no audio, or mpv gave '
+      'none)',
+    );
+  });
+
+  test('no video output: null', () async {
+    answerWith(null);
+    expect(await VideoFrameCounter.read(3), isNull);
+  });
+
+  test('a plugin that does not count: null, not an error', () async {
+    // No handler on the channel: the engine answers as for a method no plugin implements
+    expect(await VideoFrameCounter.read(3), isNull);
+  });
+}
