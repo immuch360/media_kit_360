@@ -12,6 +12,8 @@
 //                            second, written as a y4m here)
 //   IMMUCH360_FRAME_SECONDS  the span counted while the video plays (default 3)
 //   IMMUCH360_FRAME_SIZE     the size of the video on screen, WIDTHxHEIGHT (default 320x180)
+//   IMMUCH360_FRAME_AO       mpv's audio output for a clip with audio (null on a machine without a sound device,
+//                            which still keeps the audio clock): the A/V offset must then be read with the new frames
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -62,6 +64,12 @@ String _clip() {
 Duration _span() {
   final seconds = double.tryParse(Platform.environment['IMMUCH360_FRAME_SECONDS'] ?? '') ?? 3;
   return Duration(milliseconds: (seconds * 1000).round());
+}
+
+/// mpv's audio output asked for a clip with audio, null when none is
+String? _audioOutput() {
+  final given = Platform.environment['IMMUCH360_FRAME_AO'];
+  return given == null || given.isEmpty ? null : given;
 }
 
 Size _size() {
@@ -121,6 +129,10 @@ void main() {
       expect(first, isNotNull, reason: 'the plugin of this platform counts the frames of its video outputs');
       expect(first!.started, isTrue, reason: 'the first read starts the counter');
 
+      final audioOutput = _audioOutput();
+      if (audioOutput != null) {
+        await (player.platform! as NativePlayer).setProperty('ao', audioOutput);
+      }
       await player.setPlaylistMode(PlaylistMode.loop);
       await player.open(Media(clip));
       await controller.waitUntilFirstFrameRendered.timeout(const Duration(seconds: 30));
@@ -156,6 +168,15 @@ void main() {
         reason: 'each new frame shown, drawn over or still waiting',
       );
       expect(playing.mostPerTake, greaterThanOrEqualTo(1));
+      if (audioOutput != null) {
+        expect(
+          playing.avSamples,
+          greaterThan(0),
+          reason: "mpv's A/V offset read with the new frames of a clip with audio",
+        );
+        expect(playing.avLastMs, isNotNull);
+        expect(playing.avLargestMs!.abs(), greaterThanOrEqualTo(playing.avLastMs!.abs()));
+      }
 
       await player.pause();
       await Future<void>.delayed(const Duration(milliseconds: 700));
