@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The Git Bash of the Windows images of December 2026 (windows-2025-vs2026 20261213, windows-2022 20261207) has no
+# unzip, which the Flutter action's setup.sh calls on a cache miss as `unzip -q -o ARCHIVE -d DEST`. This stand-in,
+# put in front of the PATH by the Windows jobs of ci.yml, takes that call: 7-Zip when the image has it, else Python's
+# zipfile.
+set -eu
+archive=""
+dest="."
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q | -o) ;;
+    -d)
+      dest=$2
+      shift
+      ;;
+    *) archive=$1 ;;
+  esac
+  shift
+done
+mkdir -p "$dest"
+# Native programs read Windows paths; Git Bash may hand POSIX ones
+if command -v cygpath > /dev/null 2>&1; then
+  archive=$(cygpath -w "$archive")
+  dest=$(cygpath -w "$dest")
+fi
+if command -v 7z > /dev/null 2>&1; then
+  7z x -y -bso0 -bsp0 -o"$dest" "$archive"
+else
+  python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$archive" "$dest"
+fi

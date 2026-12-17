@@ -466,6 +466,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # The Windows image's Git Bash has no unzip since December 2026, and the Flutter action unzips Flutter on a cache
+      # miss: a stand-in in front of the PATH (.github/scripts/windows-unzip/unzip)
+      - name: An unzip for the Flutter action
+        run: echo "$GITHUB_WORKSPACE/.github/scripts/windows-unzip" >> "$GITHUB_PATH"
+
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
@@ -530,6 +535,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The Windows image's Git Bash has no unzip since December 2026, and the Flutter action unzips Flutter on a cache
+      # miss: a stand-in in front of the PATH (.github/scripts/windows-unzip/unzip)
+      - name: An unzip for the Flutter action
+        run: echo "$GITHUB_WORKSPACE/.github/scripts/windows-unzip" >> "$GITHUB_PATH"
 
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
