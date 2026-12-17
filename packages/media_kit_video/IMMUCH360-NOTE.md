@@ -702,3 +702,33 @@ mismatch on a hybrid GPU machine.
      which patch 10 keeps unshared on purpose; and an asynchronous compile (`GL_KHR_parallel_shader_compile`) would
      move a shader's refusal from `SetSpatial`'s answer to a later draw, which the app's page reads at the open. Once
      per open with a cold cache does not justify either.
+
+25. Windows and Linux, the frame counter of the video outputs (`common/renderer/frame_counter.h`,
+   `common/renderer/test/frame_counter_test.cc`, `windows/video_output.{h,cc}`, `windows/video_output_manager.{h,cc}`,
+   `windows/media_kit_video_plugin.cc`, `linux/video_output.cc`, `linux/include/media_kit_video/video_output.h`,
+   `linux/texture_gl.cc`, `linux/texture_sw.cc`, `linux/media_kit_video_plugin.cc`, `lib/src/frame_counts.dart`,
+   `test/frame_counts_test.dart`, `example/integration_test/frame_counts_test.dart`, 17 December 2026; lot 0 of
+   Immuch360's video enhancement plan, VE-LOT0 of its program of 17 December). Two points:
+   - `VideoOutputManager.FrameCounts` (Dart: `VideoFrameCounter.read`, `VideoFrameCounts`) gives, since the previous
+     call for the same player, how many new video frames each take of the player's texture by Flutter showed. Flutter
+     takes the texture once for each of its frames that paints it after a mark (the texture callback of
+     `GpuSurfaceTexture` and `PixelBufferTexture` on Windows, `TextureGL`'s populate and `TextureSW`'s copy on Linux).
+     A take finds no new frame (`repeated`), one or more (`shown`; the ones before the newest were drawn over and never
+     seen: `dropped`); frames drawn after the last take wait for the next (`pending`, carried across reads). A new
+     frame is told by mpv's next frame info read just before each render call (`MPV_RENDER_PARAM_NEXT_FRAME_INFO`:
+     present, not a redraw, not a repetition of display sync); on Windows it is counted once the picture is in the
+     texture Flutter takes (after the swap of renderer C and of the pairs of patch 7; a secondary player of a pair
+     counts nothing that shows). With each new frame, mpv's `avsync` (A/V offset: last, mean, farthest from zero);
+     with each read, mpv's `frame-drop-count`, `decoder-frame-drop-count`, `vo-delayed-frame-count` and
+     `mistimed-frame-count` of the file. The counter of a player starts at its first read: until then nothing more
+     is read from mpv and the drawing is as before. It counts what reaches the texture, not what the screen showed (the
+     compositor may still repeat or drop a frame of Flutter); the Flutter frames of the same span come from the app
+     (`FrameTiming`). macOS answers not implemented (`VideoFrameCounter.read` gives null). Checked by
+     `frame_counter_test.cc` (sequences written by hand, ThreadSanitizer on the threads), `test/frame_counts_test.dart`
+     and the example's `frame_counts_test.dart`, run by the CI on Linux (Xvfb) and Windows (WARP): a clip played,
+     each take shown or repeated, each new frame shown, drawn over or pending, nothing new while paused.
+   - Windows: the way back to flat (`to_flat` in `SetProjection`, so also `SetSpatial` off) gives up the disparity
+     map of the Spatial passes (`spatial_debug_`), so that the next Spatial setup of a pooled player shows the view
+     until Dart asks for the map again. The app has sent the debug state with each Spatial setup since its release
+     53, so nothing showed it there. The Linux plugin keeps the map across flat (`LinuxProjection::spatial_debug_`,
+     not changed here); macOS makes a new Spatial output each time.

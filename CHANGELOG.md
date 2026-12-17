@@ -12,6 +12,16 @@
   output. The example's integration test `audio_outputs_test.dart`, run by the CI's Linux job, checks that a player
   never tries that output without a server, even with a device of PipeWire's, and makes, plays and disposes 40 players.
 
+- **A frame counter for the video outputs on Windows and Linux (IMMUCH360-NOTE.md, patch 25).**
+  `VideoFrameCounter.read(handle)` (`VideoOutputManager.FrameCounts`) tells, since its previous call, how many new
+  video frames each take of the player's texture by Flutter showed: takes with a new frame (`shown`) or without
+  (`repeated`), new frames drawn over before Flutter took them (`dropped`) and those not taken yet (`pending`), mpv's
+  A/V offset read with each new frame, and mpv's drop counts of the file. A player's counter starts at its first read;
+  until then it draws as before. Null on macOS. The example's integration test `frame_counts_test.dart`, run by the CI
+  on Linux and Windows, plays a clip and checks that the counts add up.
+- **Windows: the Spatial debug view ends with the Spatial passes (patch 25).** The way back to flat gives up the
+  disparity map, so that the next Spatial setup of the same player shows the view until the map is asked for again.
+
 ## 1.5.0
 
 - **The 360 view on macOS, in Metal (IMMUCH360-NOTE.md, patch 20).** `SetProjection` with an equirectangular frame
