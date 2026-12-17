@@ -71,9 +71,9 @@ void main() {
     expect(
       counts.describe(flutterFrames: 125),
       '125 Flutter frames in 2.0 s; the texture taken 120 times: 59 with a new video frame, 61 without one; 61 new '
-      'video frames: 59 shown, 1 drawn over before Flutter took it, 1 waiting; at most 2 in one take; A/V offset last '
-      '2.5 ms, mean 1.3 ms, largest -8.0 ms (61 readings); mpv since the file opened: 3 frames dropped, 0 dropped by '
-      'the decoder, 4 delayed, 5 mistimed',
+      'video frames drawn into it; 1 drawn over before Flutter took it, 1 waiting for the next take; at most 2 in one '
+      'take; A/V offset last 2.5 ms, mean 1.3 ms, largest -8.0 ms (61 readings); mpv since the file opened: 3 frames '
+      'dropped, 0 dropped by the decoder, 4 delayed, 5 mistimed',
     );
   });
 
@@ -105,9 +105,33 @@ void main() {
     expect(counts.avLastMs, isNull);
     expect(
       counts.describe(),
-      'the texture taken 30 times in 1.0 s: 30 with a new video frame, 0 without one; 30 new video frames: 30 shown, '
-      '0 drawn over before Flutter took it, 0 waiting; at most 1 in one take; no A/V offset (no audio, or mpv gave '
-      'none)',
+      'the texture taken 30 times in 1.0 s: 30 with a new video frame, 0 without one; 30 new video frames drawn into '
+      'it; 0 drawn over before Flutter took it, 0 waiting for the next take; at most 1 in one take; no A/V offset (no '
+      'audio, or mpv gave none)',
+    );
+  });
+
+  test('a frame waiting at the previous read is taken in this span: the line gives no sum it does not hold', () async {
+    // As the Windows job of run 50085454873 gave it: 90 new frames drawn in the span, 91 takes with a new frame (the
+    // one waiting at the read before)
+    answerWith({
+      'armed': true,
+      'spanMs': 3000.0,
+      'takes': 91,
+      'newFrames': 90,
+      'shown': 91,
+      'repeated': 0,
+      'dropped': 0,
+      'pending': 0,
+      'mostPerTake': 1,
+      'avSamples': 0,
+    });
+    final counts = (await VideoFrameCounter.read(7))!;
+    expect(
+      counts.describe(flutterFrames: 294),
+      '294 Flutter frames in 3.0 s; the texture taken 91 times: 91 with a new video frame, 0 without one; 90 new video '
+      'frames drawn into it; 0 drawn over before Flutter took it, 0 waiting for the next take; at most 1 in one take; '
+      'no A/V offset (no audio, or mpv gave none)',
     );
   });
 
