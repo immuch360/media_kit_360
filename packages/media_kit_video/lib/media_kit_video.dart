@@ -12,6 +12,8 @@ export 'package:media_kit_video/src/video/video.dart';
 export 'package:media_kit_video/src/projection_output.dart';
 // Immuch360: the Spatial passes in renderer C (IMMUCH360-NOTE.md, patch 11)
 export 'package:media_kit_video/src/spatial_output.dart';
+// Immuch360: the frame counter of the video outputs (IMMUCH360-NOTE.md, patch 25)
+export 'package:media_kit_video/src/frame_counts.dart';
 
 export 'package:media_kit_video/src/subtitle/subtitle_view.dart';
 
