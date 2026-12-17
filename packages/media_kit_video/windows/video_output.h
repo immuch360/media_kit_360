@@ -30,6 +30,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include "angle_surface_manager.h"
+#include "frame_counter.h"
 #include "projection_renderer.h"
 #include "stabilization.h"
 #include "spatial_renderer.h"
@@ -164,6 +165,12 @@ class VideoOutput {
   // the probe the middle row of the output.
   flutter::EncodableMap SpatialStats(bool probe);
 
+  // Immuch360: the frame counter (IMMUCH360-NOTE.md, patch 25), from any
+  // thread: the new video frames of each take of the texture by Flutter since
+  // the previous call (frame_counter.h), mpv's A/V offset read with them, and
+  // mpv's own counts of the file. The first call starts the counter.
+  flutter::EncodableMap FrameCounts();
+
  private:
   // Immuch360: the setup of renderer C, null when it is off.
   std::shared_ptr<const ProjectionSetup> CurrentProjection();
@@ -224,6 +231,14 @@ class VideoOutput {
   void OutputSizeOf(const ProjectionSetup& setup, int32_t* width,
                     int32_t* height);
 
+
+  // Immuch360, the frame counter (patch 25): mpv's render call into
+  // |params|, which notes a new video frame while the counter runs (mpv's next
+  // frame read before the call); |CountFreshFrames| counts the noted frames
+  // once the picture is in the texture Flutter takes, with mpv's A/V offset.
+  // Thread pool only.
+  void RenderMpv(mpv_render_param* params);
+  void CountFreshFrames();
 
   void NotifyRender();
 
@@ -393,6 +408,13 @@ class VideoOutput {
   PairState pair_;
   std::atomic<int64_t> update_ns_{0};
   std::unique_ptr<PairTimer> pair_timer_ = nullptr;
+
+  // Immuch360, the frame counter (patch 25): fed by the thread pool and by
+  // Flutter's raster thread (the texture callbacks), read by Dart's calls;
+  // |fresh_frames_|, the new frames drawn and not yet counted, on the thread
+  // pool only
+  frame_counter::FrameCounter frame_counter_;
+  int32_t fresh_frames_ = 0;
 
   std::unordered_map<int64_t, std::unique_ptr<flutter::TextureVariant>>
       texture_variants_ = {};

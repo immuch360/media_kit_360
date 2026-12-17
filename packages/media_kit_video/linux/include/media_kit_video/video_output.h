@@ -141,4 +141,16 @@ FlValue* video_output_spatial_stats(VideoOutput* self, gboolean probe);
 // by TextureGL's populate after a draw, with |gl_mutex| held
 void video_output_arm_settle(VideoOutput* self, gint64 at_ns);
 
+// Immuch360, the frame counter (IMMUCH360-NOTE.md, patch 25,
+// common/renderer/frame_counter.h). Called where the texture is drawn (on
+// Flutter's raster thread for TextureGL, on the platform thread for the S/W
+// path): whether the frame mpv is about to hand over is a new video frame,
+// read before the render call and only while the counter runs; that frame
+// counted once it is in the texture, with mpv's A/V offset; a take of the
+// texture by Flutter. VideoOutputManager.FrameCounts on the platform thread.
+gboolean video_output_frame_is_new(VideoOutput* self);
+void video_output_count_frame(VideoOutput* self, gboolean is_new);
+void video_output_frame_taken(VideoOutput* self);
+FlValue* video_output_frame_counts(VideoOutput* self);
+
 #endif  // VIDEO_OUTPUT_H_

@@ -270,7 +270,7 @@ void VideoOutput::Render() {
             {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
             {MPV_RENDER_PARAM_INVALID, nullptr},
         };
-        mpv_render_context_render(render_context_, params);
+        RenderMpv(params);
       };
       // Immuch360: when the environment asks (IMMUCH360-NOTE.md, patch 12), a
       // flat frame is drawn and finished into the texture Flutter does not
@@ -291,6 +291,8 @@ void VideoOutput::Render() {
       } else {
         surface_manager_->Draw(draw);
       }
+      // Immuch360: the frame is in the texture Flutter takes (patch 25)
+      CountFreshFrames();
     }
     // S/W
     if (pixel_buffer_ != nullptr) {
@@ -306,7 +308,8 @@ void VideoOutput::Render() {
           {MPV_RENDER_PARAM_SW_POINTER, pixel_buffer_.get()},
           {MPV_RENDER_PARAM_INVALID, nullptr},
       };
-      mpv_render_context_render(render_context_, params);
+      RenderMpv(params);
+      CountFreshFrames();
     }
     try {
       // Notify Flutter that a new frame is available.
@@ -511,6 +514,9 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
               std::lock_guard<std::mutex> lock(textures_mutex_);
               if (texture_id_) {
                 surface_manager_->Read();
+                // Immuch360: Flutter takes the texture for one of its frames
+                // (the frame counter, patch 25)
+                frame_counter_.Taken();
                 return textures_.at(texture_id_).get();
               } else {
                 return (FlutterDesktopGpuSurfaceDescriptor*)nullptr;
@@ -546,6 +552,8 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
         flutter::PixelBufferTexture([&](auto, auto) {
           std::lock_guard<std::mutex> lock(textures_mutex_);
           if (texture_id_) {
+            // Immuch360: the frame counter (patch 25)
+            frame_counter_.Taken();
             return pixel_buffer_textures_.at(texture_id_).get();
           } else {
             return (FlutterDesktopPixelBuffer*)nullptr;
@@ -835,7 +843,7 @@ void VideoOutput::DrawProjection(const ProjectionSetup& setup) {
           {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
           {MPV_RENDER_PARAM_INVALID, nullptr},
       };
-      mpv_render_context_render(render_context_, params);
+      RenderMpv(params);
       projection_renderer_->set_has_frame(true);
       frame_time_ = frame_time;
       drew_frame = true;
@@ -849,7 +857,7 @@ void VideoOutput::DrawProjection(const ProjectionSetup& setup) {
           {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
           {MPV_RENDER_PARAM_INVALID, nullptr},
       };
-      mpv_render_context_render(render_context_, params);
+      RenderMpv(params);
       drew_flat = true;
     }
     mpv_ms = MillisecondsSince(mpv_start);
@@ -909,6 +917,9 @@ void VideoOutput::DrawProjection(const ProjectionSetup& setup) {
   }
   const auto locked_ms = MillisecondsSince(locked_start);
   const auto total_ms = MillisecondsSince(start);
+  // Immuch360: the new frame is in the texture Flutter takes, or in the
+  // intermediate texture the next view is drawn from (patch 25)
+  CountFreshFrames();
   drawn_generation_ = generation;
   {
     std::lock_guard<std::mutex> lock(projection_mutex_);
@@ -1008,6 +1019,10 @@ flutter::EncodableMap VideoOutput::SetProjection(
         projection_ = nullptr;
         xr_frame_ = {};
         xr_has_frame_ = false;
+        // Immuch360: the disparity map of the Spatial passes is given up with
+        // them, so that the next Spatial setup of this player (a pooled one)
+        // shows the view until Dart asks for the map again (patch 25)
+        spatial_debug_ = false;
       }
       if (projection_renderer_ != nullptr || spatial_renderer_ != nullptr) {
         surface_manager_->MakeCurrent(true);
@@ -1486,6 +1501,85 @@ flutter::EncodableMap VideoOutput::ProjectionStats(bool probe) {
   return map;
 }
 
+// Immuch360: the frame counter (IMMUCH360-NOTE.md, patch 25).
+
+static_assert(
+    frame_counter::kInfoPresent ==
+            static_cast<uint64_t>(MPV_RENDER_FRAME_INFO_PRESENT) &&
+        frame_counter::kInfoRedraw ==
+            static_cast<uint64_t>(MPV_RENDER_FRAME_INFO_REDRAW) &&
+        frame_counter::kInfoRepeat ==
+            static_cast<uint64_t>(MPV_RENDER_FRAME_INFO_REPEAT),
+    "the flags of mpv's next frame, as frame_counter.h copies them");
+
+void VideoOutput::RenderMpv(mpv_render_param* params) {
+  // The frame mpv is about to hand over, read before the call (it is then
+  // gone): a new video frame, or the one shown drawn again. Only while Dart
+  // reads the counter, so that a player nobody measures draws as before.
+  bool fresh = false;
+  if (frame_counter_.armed()) {
+    mpv_render_frame_info info{0, 0};
+    mpv_render_param param{MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info};
+    fresh = mpv_render_context_get_info(render_context_, param) >= 0 &&
+            frame_counter::IsNewFrame(info.flags);
+  }
+  mpv_render_context_render(render_context_, params);
+  if (fresh) {
+    fresh_frames_++;
+  }
+}
+
+void VideoOutput::CountFreshFrames() {
+  if (fresh_frames_ == 0) {
+    return;
+  }
+  for (int32_t i = 0; i < fresh_frames_; i++) {
+    frame_counter_.NewFrame();
+  }
+  fresh_frames_ = 0;
+  // mpv's A/V offset of the frame shown (its avsync property), in seconds
+  double offset = 0.0;
+  if (mpv_get_property(handle_, "avsync", MPV_FORMAT_DOUBLE, &offset) >= 0) {
+    frame_counter_.AvOffset(offset);
+  }
+}
+
+flutter::EncodableMap VideoOutput::FrameCounts() {
+  const auto counts = frame_counter_.Read(SteadyNs());
+  flutter::EncodableMap map;
+  const auto value = [&map](const char* key, flutter::EncodableValue v) {
+    map[flutter::EncodableValue(key)] = std::move(v);
+  };
+  value("armed", flutter::EncodableValue(counts.armed));
+  value("spanMs", flutter::EncodableValue(static_cast<double>(counts.span_ns) /
+                                          1e6));
+  value("takes", flutter::EncodableValue(counts.takes));
+  value("shown", flutter::EncodableValue(counts.shown));
+  value("repeated", flutter::EncodableValue(counts.repeated));
+  value("newFrames", flutter::EncodableValue(counts.new_frames));
+  value("dropped", flutter::EncodableValue(counts.dropped));
+  value("pending", flutter::EncodableValue(counts.pending));
+  value("mostPerTake", flutter::EncodableValue(counts.most_per_take));
+  value("avSamples", flutter::EncodableValue(counts.av_samples));
+  value("avLastMs", flutter::EncodableValue(counts.av_last_ms));
+  value("avMeanMs", flutter::EncodableValue(counts.av_mean_ms));
+  value("avLargestMs", flutter::EncodableValue(counts.av_largest_ms));
+  // mpv's counts since the file opened, when it gives them
+  const std::pair<const char*, const char*> properties[] = {
+      {"frame-drop-count", "frameDropCount"},
+      {"decoder-frame-drop-count", "decoderFrameDropCount"},
+      {"vo-delayed-frame-count", "voDelayedFrameCount"},
+      {"mistimed-frame-count", "mistimedFrameCount"},
+  };
+  for (const auto& [property, key] : properties) {
+    int64_t count = 0;
+    if (mpv_get_property(handle_, property, MPV_FORMAT_INT64, &count) >= 0) {
+      value(key, flutter::EncodableValue(count));
+    }
+  }
+  return map;
+}
+
 // Immuch360: two players for the two streams of a raw 360 file
 // (IMMUCH360-NOTE.md, patch 7).
 //
@@ -1658,7 +1752,7 @@ bool VideoOutput::RenderFrame(const ProjectionSetup& setup) {
         {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
         {MPV_RENDER_PARAM_INVALID, nullptr},
     };
-    mpv_render_context_render(render_context_, params);
+    RenderMpv(params);
     projection_renderer_->set_has_frame(true);
     return true;
   }
@@ -1674,7 +1768,7 @@ bool VideoOutput::RenderFrame(const ProjectionSetup& setup) {
       {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
       {MPV_RENDER_PARAM_INVALID, nullptr},
   };
-  mpv_render_context_render(render_context_, params);
+  RenderMpv(params);
   return false;
 }
 
@@ -1895,6 +1989,8 @@ void VideoOutput::DrawPaired(const ProjectionSetup& setup) {
   }
   const auto locked_ms = MillisecondsSince(locked_start);
   const auto total_ms = MillisecondsSince(start);
+  // Immuch360: this player's new frame (the partner counts its own, patch 25)
+  CountFreshFrames();
   if (show) {
     drawn_generation_ = generation;
   }

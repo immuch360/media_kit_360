@@ -86,6 +86,10 @@ class VideoOutputManager {
   bool SetViewpoint(int64_t handle, float viewpoint);
   bool SetSpatialDebug(int64_t handle, bool disparity_map);
 
+  // Immuch360: |VideoOutput::FrameCounts| (patch 25), null without a video
+  // output.
+  std::optional<flutter::EncodableMap> FrameCounts(int64_t handle);
+
   // Immuch360: |VideoOutput::SpatialStats|, null without a video output.
   std::optional<flutter::EncodableMap> SpatialStats(int64_t handle,
                                                     bool probe);

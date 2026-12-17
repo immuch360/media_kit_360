@@ -59,6 +59,8 @@ gboolean texture_sw_copy_pixels(FlPixelBufferTexture* texture,
     *buffer = pixel_buffer;
     *width = required_width;
     *height = required_height;
+    // Immuch360, the frame counter (patch 25): Flutter takes the texture
+    video_output_frame_taken(video_output);
   }
   return TRUE;
 }

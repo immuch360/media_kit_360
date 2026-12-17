@@ -288,6 +288,9 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     EGLDisplay egl_display = video_output_get_egl_display(video_output);
     EGLContext egl_context = video_output_get_egl_context(video_output);
     mpv_render_context* render_context = video_output_get_render_context(video_output);
+    // Immuch360, the frame counter (patch 25): whether this draw shows a new
+    // video frame, read before mpv hands it over
+    const gboolean is_new = video_output_frame_is_new(video_output);
     
     // Switch to mpv's isolated context for rendering
     eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, egl_context);
@@ -327,6 +330,10 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     
     // Restore Flutter's context
     eglMakeCurrent(flutter_display, flutter_draw, flutter_read, flutter_context);
+    // Immuch360, the frame counter (patch 25): the frame is in the texture,
+    // which Flutter takes now
+    video_output_count_frame(video_output, is_new);
+    video_output_frame_taken(video_output);
   }
   
   *target = GL_TEXTURE_2D;

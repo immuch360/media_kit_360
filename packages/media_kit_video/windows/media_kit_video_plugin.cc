@@ -786,6 +786,18 @@ void MediaKitVideoPlugin::HandleMethodCall(
     } else {
       result->Success(flutter::EncodableValue(std::monostate{}));
     }
+  } else if (method_call.method_name().compare(
+                 "VideoOutputManager.FrameCounts") == 0) {
+    // Immuch360: the frame counter (IMMUCH360-NOTE.md, patch 25)
+    const auto& arguments =
+        std::get<flutter::EncodableMap>(*method_call.arguments());
+    const auto counts = video_output_manager_->FrameCounts(
+        ToInt64(Find(arguments, "handle"), 0));
+    if (counts.has_value()) {
+      result->Success(flutter::EncodableValue(counts.value()));
+    } else {
+      result->Success(flutter::EncodableValue(std::monostate{}));
+    }
   } else if (method_call.method_name().compare("Utils.EnterNativeFullscreen") ==
              0) {
     auto window =

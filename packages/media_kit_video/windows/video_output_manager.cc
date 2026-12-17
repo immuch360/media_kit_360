@@ -183,6 +183,16 @@ std::optional<flutter::EncodableMap> VideoOutputManager::SpatialStats(
   return output->second->SpatialStats(probe);
 }
 
+std::optional<flutter::EncodableMap> VideoOutputManager::FrameCounts(
+    int64_t handle) {
+  std::lock_guard<std::mutex> lookup_lock(lookup_mutex_);
+  auto output = lookup_.find(handle);
+  if (output == lookup_.end()) {
+    return std::nullopt;
+  }
+  return output->second->FrameCounts();
+}
+
 VideoOutputManager::~VideoOutputManager() {
 #if MEDIA_KIT_360_XR
   // Immuch360: the headset view ends before the players and the plugin go,

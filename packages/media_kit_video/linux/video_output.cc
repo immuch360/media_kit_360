@@ -13,6 +13,8 @@
 #include "include/media_kit_video/texture_gl.h"
 #include "include/media_kit_video/texture_sw.h"
 
+#include "frame_counter.h"
+
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
 #include <epoxy/glx.h>
@@ -54,6 +56,9 @@ struct _VideoOutput {
   GMutex settle_mutex;
   guint settle_source;
   gboolean settle_closed;
+  // Immuch360, the frame counter (patch 25): made with the output, freed when
+  // the object is finalized, after the textures that feed it are gone
+  frame_counter::FrameCounter* frame_counter;
 };
 
 G_DEFINE_TYPE(VideoOutput, video_output, G_TYPE_OBJECT)
@@ -140,8 +145,17 @@ static void video_output_dispose(GObject* object) {
   G_OBJECT_CLASS(video_output_parent_class)->dispose(object);
 }
 
+static void video_output_finalize(GObject* object) {
+  VideoOutput* self = VIDEO_OUTPUT(object);
+  delete self->frame_counter;
+  self->frame_counter = NULL;
+  G_OBJECT_CLASS(video_output_parent_class)->finalize(object);
+}
+
 static void video_output_class_init(VideoOutputClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = video_output_dispose;
+  // Immuch360, the frame counter (patch 25)
+  G_OBJECT_CLASS(klass)->finalize = video_output_finalize;
 }
 
 static void video_output_init(VideoOutput* self) {
@@ -167,6 +181,7 @@ static void video_output_init(VideoOutput* self) {
   g_mutex_init(&self->settle_mutex);
   self->settle_source = 0;
   self->settle_closed = FALSE;
+  self->frame_counter = new frame_counter::FrameCounter();
 }
 
 // Immuch360 (media_kit #1404): since Flutter 3.38 the engine's EGL context is
@@ -401,6 +416,9 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
                     gint64 width = video_output_get_width(self);
                     gint64 height = video_output_get_height(self);
                     if (width > 0 && height > 0) {
+                      // Immuch360, the frame counter (patch 25)
+                      const gboolean is_new =
+                          video_output_frame_is_new(self);
                       gint32 size[]{(gint32)width, (gint32)height};
                       gint32 pitch = 4 * (gint32)width;
                       mpv_render_param params[]{
@@ -411,6 +429,7 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
                           {MPV_RENDER_PARAM_INVALID, (void*)0},
                       };
                       mpv_symbols()->render_context_render(self->render_context, params);
+                      video_output_count_frame(self, is_new);
                       fl_texture_registrar_mark_texture_frame_available(
                           self->texture_registrar,
                           FL_TEXTURE(self->texture_sw));
@@ -882,6 +901,100 @@ FlValue* video_output_projection_stats(VideoOutput* self, gboolean probe) {
   video_output_add_frame_source(self, map);
   if (probe) {
     video_output_request_draw(self);
+  }
+  return map;
+}
+
+// Immuch360, the frame counter (IMMUCH360-NOTE.md, patch 25)
+
+static_assert(
+    frame_counter::kInfoPresent ==
+            static_cast<uint64_t>(MPV_RENDER_FRAME_INFO_PRESENT) &&
+        frame_counter::kInfoRedraw ==
+            static_cast<uint64_t>(MPV_RENDER_FRAME_INFO_REDRAW) &&
+        frame_counter::kInfoRepeat ==
+            static_cast<uint64_t>(MPV_RENDER_FRAME_INFO_REPEAT),
+    "the flags of mpv's next frame, as frame_counter.h copies them");
+
+gboolean video_output_frame_is_new(VideoOutput* self) {
+  // Only while Dart reads the counter: a player nobody measures draws as
+  // before
+  if (self->frame_counter == NULL || !self->frame_counter->armed() ||
+      self->render_context == NULL) {
+    return FALSE;
+  }
+  mpv_render_frame_info info{0, 0};
+  mpv_render_param param{MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info};
+  return mpv_symbols()->render_context_get_info(self->render_context,
+                                                param) >= 0 &&
+         frame_counter::IsNewFrame(info.flags);
+}
+
+void video_output_count_frame(VideoOutput* self, gboolean is_new) {
+  if (!is_new || self->frame_counter == NULL) {
+    return;
+  }
+  self->frame_counter->NewFrame();
+  // mpv's A/V offset of the frame shown (its avsync property), in seconds
+  double offset = 0.0;
+  if (mpv_symbols()->get_property(self->handle, "avsync", MPV_FORMAT_DOUBLE,
+                                  &offset) >= 0) {
+    self->frame_counter->AvOffset(offset);
+  }
+}
+
+void video_output_frame_taken(VideoOutput* self) {
+  if (self->frame_counter != NULL) {
+    self->frame_counter->Taken();
+  }
+}
+
+FlValue* video_output_frame_counts(VideoOutput* self) {
+  if (self->frame_counter == NULL) {
+    return fl_value_new_null();
+  }
+  const auto counts = self->frame_counter->Read(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+  FlValue* map = fl_value_new_map();
+  fl_value_set_string_take(map, "armed", fl_value_new_bool(counts.armed));
+  fl_value_set_string_take(
+      map, "spanMs",
+      fl_value_new_float(static_cast<double>(counts.span_ns) / 1e6));
+  fl_value_set_string_take(map, "takes", fl_value_new_int(counts.takes));
+  fl_value_set_string_take(map, "shown", fl_value_new_int(counts.shown));
+  fl_value_set_string_take(map, "repeated", fl_value_new_int(counts.repeated));
+  fl_value_set_string_take(map, "newFrames",
+                           fl_value_new_int(counts.new_frames));
+  fl_value_set_string_take(map, "dropped", fl_value_new_int(counts.dropped));
+  fl_value_set_string_take(map, "pending", fl_value_new_int(counts.pending));
+  fl_value_set_string_take(map, "mostPerTake",
+                           fl_value_new_int(counts.most_per_take));
+  fl_value_set_string_take(map, "avSamples",
+                           fl_value_new_int(counts.av_samples));
+  fl_value_set_string_take(map, "avLastMs",
+                           fl_value_new_float(counts.av_last_ms));
+  fl_value_set_string_take(map, "avMeanMs",
+                           fl_value_new_float(counts.av_mean_ms));
+  fl_value_set_string_take(map, "avLargestMs",
+                           fl_value_new_float(counts.av_largest_ms));
+  // mpv's counts since the file opened, when it gives them
+  const MpvSymbols* mpv = mpv_symbols();
+  if (mpv != NULL && self->handle != NULL) {
+    const char* properties[][2] = {
+        {"frame-drop-count", "frameDropCount"},
+        {"decoder-frame-drop-count", "decoderFrameDropCount"},
+        {"vo-delayed-frame-count", "voDelayedFrameCount"},
+        {"mistimed-frame-count", "mistimedFrameCount"},
+    };
+    for (const auto& property : properties) {
+      int64_t count = 0;
+      if (mpv->get_property(self->handle, property[0], MPV_FORMAT_INT64,
+                            &count) >= 0) {
+        fl_value_set_string_take(map, property[1], fl_value_new_int(count));
+      }
+    }
   }
   return map;
 }

@@ -107,6 +107,10 @@ static FlMethodResponse* media_kit_video_plugin_handle_projection(
     result = fl_value_new_bool(
         output != NULL &&
         video_output_set_viewpoint(output, static_cast<float>(viewpoint)));
+  } else if (g_strcmp0(method, "VideoOutputManager.FrameCounts") == 0) {
+    // Immuch360, the frame counter (IMMUCH360-NOTE.md, patch 25)
+    result = output != NULL ? video_output_frame_counts(output)
+                            : fl_value_new_null();
   } else if (g_strcmp0(method, "VideoOutputManager.SetSpatialDebug") == 0) {
     FlValue* value = arguments != NULL &&
                              fl_value_get_type(arguments) == FL_VALUE_TYPE_MAP
@@ -231,7 +235,8 @@ static void media_kit_video_plugin_handle_method_call(
 
   } else if (g_str_has_prefix(method, "VideoOutputManager.Set") ||
              g_strcmp0(method, "VideoOutputManager.ProjectionStats") == 0 ||
-             g_strcmp0(method, "VideoOutputManager.SpatialStats") == 0) {
+             g_strcmp0(method, "VideoOutputManager.SpatialStats") == 0 ||
+             g_strcmp0(method, "VideoOutputManager.FrameCounts") == 0) {
     // Immuch360, renderer C on Linux (IMMUCH360-NOTE.md, patch 19): the calls
     // of lib/src/projection_output.dart, and since patch 21 those of the
     // Spatial passes (lib/src/spatial_output.dart); the headset view's are not
