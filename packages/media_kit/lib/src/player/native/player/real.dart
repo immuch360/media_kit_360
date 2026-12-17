@@ -34,6 +34,7 @@ import 'package:media_kit/src/player/native/utils/android_asset_loader.dart';
 import 'package:media_kit/src/player/native/utils/android_helper.dart';
 import 'package:media_kit/src/player/native/utils/isolates.dart';
 import 'package:media_kit/src/player/native/utils/native_reference_holder.dart';
+import 'package:media_kit/src/player/native/utils/pipewire.dart';
 import 'package:media_kit/src/player/native/utils/temp_file.dart';
 import 'package:media_kit/src/player/platform_player.dart';
 
@@ -185,6 +186,12 @@ class NativePlayer extends PlatformPlayer {
         open: true,
         synchronized: false,
       );
+
+      // Immuch360 (IMMUCH360-NOTE.md, patch 2): a PipeWire server may have gone since the player was made; no audio
+      // output is open once stopped
+      if (!test && Platform.isLinux && await keepMpvOffPipeWire()) {
+        _keepOffPipeWire();
+      }
 
       // Enter paused state.
       await _setPropertyFlag('pause', true);
@@ -2430,10 +2437,19 @@ class NativePlayer extends PlatformPlayer {
         }
       }
 
+      // Immuch360 (IMMUCH360-NOTE.md, patch 2): on Linux without a PipeWire server, libmpv's PipeWire output, whose
+      // start and immediate stop libpipewire 1.6 can leave waiting for ever, is kept out of this player: its outputs
+      // named below, its audio devices not listed (utils/pipewire.dart)
+      final offPipeWire = !test && await keepMpvOffPipeWire();
+
       ctx = await Initializer(mpv).create(
         _handler,
         options: options,
       );
+
+      if (offPipeWire) {
+        _keepOffPipeWire();
+      }
 
       // ALL:
       //
@@ -2541,7 +2557,9 @@ class NativePlayer extends PlatformPlayer {
         'audio-params': generated.mpv_format.MPV_FORMAT_NODE,
         'audio-bitrate': generated.mpv_format.MPV_FORMAT_DOUBLE,
         'audio-device': generated.mpv_format.MPV_FORMAT_NODE,
-        'audio-device-list': generated.mpv_format.MPV_FORMAT_NODE,
+        // Immuch360 (patch 2): listing the devices tries every output of mpv, PipeWire's among them
+        if (!offPipeWire)
+          'audio-device-list': generated.mpv_format.MPV_FORMAT_NODE,
         'video-params': generated.mpv_format.MPV_FORMAT_NODE,
         'track-list': generated.mpv_format.MPV_FORMAT_NODE,
         'eof-reached': generated.mpv_format.MPV_FORMAT_FLAG,
@@ -2561,6 +2579,10 @@ class NativePlayer extends PlatformPlayer {
           calloc.free(name);
         },
       );
+      // Immuch360 (patch 2): the list mpv would have sent first, so that a listener of the stream is not left waiting
+      if (offPipeWire && !audioDevicesController.isClosed) {
+        audioDevicesController.add(state.audioDevices);
+      }
 
       // https://github.com/mpv-player/mpv/blob/e1727553f164181265f71a20106fbd5e34fa08b0/libmpv/client.h#L1410-L1419
       final levels = {
@@ -2588,6 +2610,52 @@ class NativePlayer extends PlatformPlayer {
 
       await NativeReferenceHolder.instance.add(ctx);
     });
+  }
+
+  /// Immuch360 (IMMUCH360-NOTE.md, patch 2): no PipeWire server answers, so this player keeps libmpv off its PipeWire
+  /// output. `ao` names mpv's usual outputs for Linux in mpv's own order, PipeWire's left out, those this libmpv has (a list
+  /// naming an output it lacks is refused whole), so that opening a file never tries PipeWire's output; an `ao` the app
+  /// set itself stays. A preferred device of the form `pipewire/...` cannot bring that output back: mpv follows the
+  /// driver of `audio-device` only when `ao` names none. And the devices are no longer listed (listing them tries every
+  /// output of mpv, whatever `ao` says): the observation of `audio-device-list` is dropped, when there was one.
+  void _keepOffPipeWire() {
+    mpv.mpv_unobserve_property(ctx, 'audio-device-list'.hashCode);
+    final name = 'ao'.toNativeUtf8();
+    final current = mpv.mpv_get_property_string(ctx, name.cast());
+    final chosen =
+        current != nullptr && current.cast<Utf8>().toDartString().isNotEmpty;
+    if (current != nullptr) {
+      mpv.mpv_free(current.cast());
+    }
+    if (chosen) {
+      calloc.free(name);
+      return;
+    }
+    final outputs = <String>[];
+    var result = 0;
+    for (final output in const ['pulse', 'alsa', 'oss', 'jack', 'sndio']) {
+      final value = output.toNativeUtf8();
+      result = mpv.mpv_set_property_string(ctx, name.cast(), value.cast());
+      if (result >= 0) {
+        outputs.add(output);
+      }
+      calloc.free(value);
+    }
+    if (outputs.isNotEmpty) {
+      final value = outputs.join(',').toNativeUtf8();
+      result = mpv.mpv_set_property_string(ctx, name.cast(), value.cast());
+      calloc.free(value);
+    } else {
+      // None taken: no sound rather than a player that may wait for ever
+      final value = 'null'.toNativeUtf8();
+      mpv.mpv_set_property_string(ctx, name.cast(), value.cast());
+      calloc.free(value);
+    }
+    calloc.free(name);
+    if (result < 0) {
+      _logError(
+          result, 'no audio output of mpv other than PipeWire\'s, no sound');
+    }
   }
 
   /// Adds an error to the [Player.stream.error].

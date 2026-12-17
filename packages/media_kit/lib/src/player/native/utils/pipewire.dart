@@ -8,14 +8,15 @@
 /// thread then waits for ever, and so does every later call into that player, from the Dart code that Flutter 3.47 runs
 /// on the window's thread. Without a server PipeWire can play nothing anyway, so on Linux the player keeps libmpv off
 /// that output then: see [keepMpvOffPipeWire].
-import 'dart:async';
 import 'dart:io';
 
 /// The folders where a PipeWire client of this process looks for the server's socket `pipewire-0` by default, as
 /// libpipewire does (src/modules/module-protocol-native/local-socket.c): `$PIPEWIRE_RUNTIME_DIR`, else
 /// `$XDG_RUNTIME_DIR`, else `$USERPROFILE`, then `/run/pipewire`.
 List<String> pipeWireSocketFolders(Map<String, String> environment) {
-  final runtime = environment['PIPEWIRE_RUNTIME_DIR'] ?? environment['XDG_RUNTIME_DIR'] ?? environment['USERPROFILE'];
+  final runtime = environment['PIPEWIRE_RUNTIME_DIR'] ??
+      environment['XDG_RUNTIME_DIR'] ??
+      environment['USERPROFILE'];
   return [if (runtime != null && runtime.isNotEmpty) runtime, '/run/pipewire'];
 }
 
@@ -27,24 +28,23 @@ Future<bool> pipeWireServerAnswers(List<String> folders) async {
       final socket = await Socket.connect(
         InternetAddress('$folder/pipewire-0', type: InternetAddressType.unix),
         0,
-        timeout: const Duration(seconds: 2),
+        timeout: const Duration(milliseconds: 500),
       );
       socket.destroy();
       return true;
-    } on SocketException {
-      // No socket, or nobody listening on it
-    } on TimeoutException {
-      // A socket that does not answer is no server to play through
+    } catch (_) {
+      // No socket, nobody listening on it, no answer, or a path a socket cannot have: no server to play through
     }
   }
   return false;
 }
 
-/// Whether a player made now keeps libmpv off its PipeWire output: on Linux, when no PipeWire server answers and the
-/// user named no server of their own (`PIPEWIRE_REMOTE`). The player then does not observe `audio-device-list`
-/// (listing the devices tries every output of mpv, PipeWire's among them, whatever `ao` says) and names its outputs
-/// (`ao` PulseAudio then ALSA, the next ones in mpv's order). Asked for each player, so that a server started later is
-/// used by the players made after it.
+/// Whether a player keeps libmpv off its PipeWire output now: on Linux, when no PipeWire server answers and the user
+/// named no server of their own (`PIPEWIRE_REMOTE`). The player then does not observe `audio-device-list` (listing
+/// the devices tries every output of mpv, PipeWire's among them, whatever `ao` says) and names in `ao` mpv's other
+/// outputs, in mpv's order. Asked when each player is made, so that a server started later serves the players made
+/// after it, and again when `open` loads a file, so that a server gone since keeps that file off PipeWire's output; not
+/// when mpv goes on to the next entry of a playlist by itself, nor before `add` or `jump`.
 Future<bool> keepMpvOffPipeWire() async {
   if (!Platform.isLinux) {
     return false;
