@@ -246,6 +246,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" \
             flutter test integration_test/frame_source_test.dart -d linux --reporter expanded
 
+      # The frame counter of the video outputs (patch 25, example/integration_test/frame_counts_test.dart): a clip
+      # played, the new video frames of each take of the texture by Flutter counted (shown, repeated, drawn over),
+      # nothing new while paused; the counts it prints are this runner's, no measure of smoothness
+      - name: The frame counter in the example on a virtual screen
+        working-directory: example
+        timeout-minutes: 12
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: |
+          timeout --kill-after=10 600 xvfb-run -a -s "-screen 0 1280x800x24" \
+            flutter test integration_test/frame_counts_test.dart -d linux --reporter expanded
+
       # libmpv's audio outputs without a PipeWire server, as on this runner (media_kit's IMMUCH360-NOTE.md, patch 2,
       # example/integration_test/audio_outputs_test.dart): a player never tries the PipeWire output, and 40 players made,
       # played and disposed one after another; a hang there leaves the Dart code unable to fail, so `timeout` ends it
@@ -534,6 +548,14 @@ jobs:
         env:
           MEDIA_KIT_360_BUILD_DIR: ${{ github.workspace }}\example\build\windows\x64\runner\Release
         run: flutter test test/spatial/spatial_shaders_windows_test.dart --reporter expanded
+
+      # The frame counter of the video outputs (patch 25) in the example built for Windows (a debug build of its own,
+      # ANGLE on WARP): the counts of a clip played, nothing new while paused, and the Spatial debug view given up on
+      # the way back to flat (example/integration_test/frame_counts_test.dart)
+      - name: The frame counter and the Spatial debug view in the example
+        working-directory: example
+        timeout-minutes: 20
+        run: flutter test integration_test/frame_counts_test.dart -d windows --reporter expanded
 
       - name: Upload the build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
