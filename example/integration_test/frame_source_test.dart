@@ -66,8 +66,9 @@ void main() {
             ),
           ),
         );
-        // The stage named, so that a hang at the making of the output fails in seconds with its place (the M1 audit's
-        // note on the hang of plugin CI run 47579956145)
+        // The stage named, so that an output that never comes fails in a minute with its place (the hang of plugin CI
+        // run 47579956145 was in libmpv's PipeWire output, where no Dart timeout can fire: media_kit's
+        // IMMUCH360-NOTE.md, patch 2)
         await controller.platform.future.timeout(
           const Duration(seconds: 60),
           onTimeout: () => throw StateError('the video output was not made within 60 s'),
@@ -83,8 +84,10 @@ void main() {
           }
         }
         // ignore: avoid_print
-        print('hardware acceleration ${hardware ? 'on' : 'off'}: frameSource ${stats?.frameSource}, '
-            'software frames ${stats?.softwareFrames}');
+        print(
+          'hardware acceleration ${hardware ? 'on' : 'off'}: frameSource ${stats?.frameSource}, '
+          'software frames ${stats?.softwareFrames}',
+        );
         expect(stats, isNotNull, reason: 'the stats of the video output');
         expect(stats!.enabled, isFalse, reason: 'no projection asked');
         expect(stats.frameSource, hardware ? 'TextureGL' : 'TextureSW');

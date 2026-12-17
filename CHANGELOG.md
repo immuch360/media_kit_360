@@ -1,5 +1,17 @@
 # Changelog
 
+## Next
+
+- **Linux: no more freeze of the app when no PipeWire server runs (media_kit's IMMUCH360-NOTE.md, patch 2).** Without a
+  server, libmpv's PipeWire output started a thread loop and stopped it at once, each time it listed the audio devices
+  or opened the audio of a file, and libpipewire 1.6 could lose the wakeup of that stop: mpv's core waited for ever, and
+  with it the Dart code of the app, which Flutter 3.47 runs on the window's thread. On Linux a player now asks whether a
+  PipeWire server takes a connection, when it is made and when `open` loads a file; when none does (and the user named
+  none), it plays through mpv's other outputs (PulseAudio, ALSA, and the others this libmpv has, unless the app set `ao`
+  itself) and does not list the audio devices (`audioDevices` stays `[auto]` there), so mpv never starts its PipeWire
+  output. The example's integration test `audio_outputs_test.dart`, run by the CI's Linux job, checks that a player
+  never tries that output without a server, even with a device of PipeWire's, and makes, plays and disposes 40 players.
+
 ## 1.5.0
 
 - **The 360 view on macOS, in Metal (IMMUCH360-NOTE.md, patch 20).** `SetProjection` with an equirectangular frame

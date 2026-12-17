@@ -177,8 +177,9 @@ void main() {
           ),
         ),
       );
-      // The stage named, so that a hang at the making of the video output fails in a minute with its place instead
-      // of the test's 5 minutes or the job's 20 (plugin CI run 47579956145, the M1 audit's note 1)
+      // The stage named, so that a video output that never comes fails in a minute with its place. The hang of plugin
+      // CI runs 47579956145 and 47736638350 was another: libmpv's core waited for ever on its PipeWire output, and the
+      // Dart code with it, so that no Dart timeout could fire (media_kit's IMMUCH360-NOTE.md, patch 2)
       await controller.platform.future.timeout(
         const Duration(seconds: 60),
         onTimeout: () => throw StateError('the video output was not made within 60 s'),
