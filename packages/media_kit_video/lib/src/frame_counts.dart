@@ -109,12 +109,12 @@ class VideoFrameCounts {
         : '$flutterFrames Flutter frames in $seconds s; the texture taken $takes times';
     final offsets = avSamples > 0
         ? 'A/V offset last ${_ms(avLastMs ?? 0)} ms, mean ${_ms(avMeanMs ?? 0)} ms, largest '
-              '${_ms(avLargestMs ?? 0)} ms ($avSamples readings)'
+            '${_ms(avLargestMs ?? 0)} ms ($avSamples readings)'
         : 'no A/V offset (no audio, or mpv gave none)';
     final mpv = frameDropCount == null
         ? ''
         : '; mpv since the file opened: $frameDropCount frames dropped, ${decoderFrameDropCount ?? 0} dropped by the '
-              'decoder, ${voDelayedFrameCount ?? 0} delayed, ${mistimedFrameCount ?? 0} mistimed';
+            'decoder, ${voDelayedFrameCount ?? 0} delayed, ${mistimedFrameCount ?? 0} mistimed';
     return '$takesPart: $shown with a new video frame, $repeated without one; $newFrames new video frames: $shown '
         'shown, $dropped drawn over before Flutter took it, $pending waiting; at most $mostPerTake in one take; '
         '$offsets$mpv';

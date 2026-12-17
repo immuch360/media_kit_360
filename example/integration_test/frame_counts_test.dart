@@ -15,7 +15,6 @@
 
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -77,9 +76,7 @@ void main() {
   // Frames as in the app: the engine draws the video texture as it comes
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
-  testWidgets('the new video frames of each take of the texture', (
-    tester,
-  ) async {
+  testWidgets('the new video frames of each take of the texture', (tester) async {
     final clip = _clip();
     expect(File(clip).existsSync(), isTrue, reason: 'the clip $clip');
     final span = _span();
@@ -184,57 +181,62 @@ void main() {
   // The Spatial debug view on Windows: SetSpatialDebug is kept by the player, and the way back to flat (the Spatial
   // passes or renderer C turned off) gives it up, so that the next Spatial setup of this pooled player starts on the
   // view, not on the disparity map. The Linux plugin keeps it across flat (not changed by patch 25).
-  testWidgets('the debug view given up on the way back to flat', (tester) async {
-    MediaKit.ensureInitialized();
-    final player = Player(configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn));
-    final controller = VideoController(player);
-    try {
-      await tester.pumpWidget(
-        MaterialApp(
-          debugShowCheckedModeBanner: false,
-          home: Center(
-            child: SizedBox(
-              width: 320,
-              height: 180,
-              child: Video(controller: controller, controls: NoVideoControls, wakelock: false),
+  testWidgets(
+    'the debug view given up on the way back to flat',
+    (tester) async {
+      MediaKit.ensureInitialized();
+      final player = Player(configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn));
+      final controller = VideoController(player);
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            home: Center(
+              child: SizedBox(
+                width: 320,
+                height: 180,
+                child: Video(controller: controller, controls: NoVideoControls, wakelock: false),
+              ),
             ),
           ),
-        ),
-      );
-      await controller.platform.future.timeout(
-        const Duration(seconds: 60),
-        onTimeout: () => throw StateError('the video output was not made within 60 s'),
-      );
-      final handle = await player.handle;
-      await player.open(Media(_clip()), play: false);
-      await controller.waitUntilFirstFrameRendered.timeout(const Duration(seconds: 30));
-      const setup = SpatialSetup(adaptiveQuality: false, viewpoint: 0.5, outputWidth: 320, outputHeight: 180);
-      // The video output is made on a thread of its own: until it exists the answer is "no video output"
-      var on = await SpatialOutput.enable(handle, setup);
-      for (var attempt = 0; attempt < 50 && !on.ok && on.reason == 'no video output'; attempt++) {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        on = await SpatialOutput.enable(handle, setup);
+        );
+        await controller.platform.future.timeout(
+          const Duration(seconds: 60),
+          onTimeout: () => throw StateError('the video output was not made within 60 s'),
+        );
+        final handle = await player.handle;
+        await player.open(Media(_clip()), play: false);
+        await controller.waitUntilFirstFrameRendered.timeout(const Duration(seconds: 30));
+        const setup = SpatialSetup(adaptiveQuality: false, viewpoint: 0.5, outputWidth: 320, outputHeight: 180);
+        // The video output is made on a thread of its own: until it exists the answer is "no video output"
+        var on = await SpatialOutput.enable(handle, setup);
+        for (var attempt = 0; attempt < 50 && !on.ok && on.reason == 'no video output'; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          on = await SpatialOutput.enable(handle, setup);
+        }
+        expect(on.ok, isTrue, reason: 'SetSpatial: ${on.reason}');
+        expect(await SpatialOutput.setDebug(handle, disparityMap: true), isTrue);
+        final debug = (await SpatialOutput.stats(handle))!;
+        expect(debug.showDisparity, isTrue, reason: 'the disparity map asked');
+        final off = await SpatialOutput.disable(handle);
+        expect(off.ok, isTrue, reason: off.reason);
+        final flat = (await SpatialOutput.stats(handle))!;
+        // ignore: avoid_print
+        print('flat again: spatial ${flat.spatial}, disparity map ${flat.showDisparity}');
+        expect(flat.spatial, isFalse);
+        expect(flat.showDisparity, isFalse, reason: 'the way back to flat gives the debug view up');
+        final again = await SpatialOutput.enable(handle, setup);
+        expect(again.ok, isTrue, reason: 'SetSpatial again: ${again.reason}');
+        final view = (await SpatialOutput.stats(handle))!;
+        expect(view.showDisparity, isFalse, reason: 'the next Spatial setup shows the view');
+        expect((await SpatialOutput.disable(handle)).ok, isTrue);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(milliseconds: 100));
+        await player.dispose();
       }
-      expect(on.ok, isTrue, reason: 'SetSpatial: ${on.reason}');
-      expect(await SpatialOutput.setDebug(handle, disparityMap: true), isTrue);
-      final debug = (await SpatialOutput.stats(handle))!;
-      expect(debug.showDisparity, isTrue, reason: 'the disparity map asked');
-      final off = await SpatialOutput.disable(handle);
-      expect(off.ok, isTrue, reason: off.reason);
-      final flat = (await SpatialOutput.stats(handle))!;
-      // ignore: avoid_print
-      print('flat again: spatial ${flat.spatial}, disparity map ${flat.showDisparity}');
-      expect(flat.spatial, isFalse);
-      expect(flat.showDisparity, isFalse, reason: 'the way back to flat gives the debug view up');
-      final again = await SpatialOutput.enable(handle, setup);
-      expect(again.ok, isTrue, reason: 'SetSpatial again: ${again.reason}');
-      final view = (await SpatialOutput.stats(handle))!;
-      expect(view.showDisparity, isFalse, reason: 'the next Spatial setup shows the view');
-      expect((await SpatialOutput.disable(handle)).ok, isTrue);
-    } finally {
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(milliseconds: 100));
-      await player.dispose();
-    }
-  }, skip: !Platform.isWindows, timeout: const Timeout(Duration(minutes: 3)));
+    },
+    skip: !Platform.isWindows,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }
