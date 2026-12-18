@@ -17,8 +17,10 @@
   video frames each take of the player's texture by Flutter showed: takes with a new frame (`shown`) or without
   (`repeated`), new frames drawn over before Flutter took them (`dropped`) and those not taken yet (`pending`), mpv's
   A/V offset read with each new frame, and mpv's drop counts of the file. A player's counter starts at its first read;
-  until then it draws as before. Null on macOS. The example's integration test `frame_counts_test.dart`, run by the CI
-  on Linux and Windows, plays a clip and checks that the counts add up.
+  until then it draws as before. Null on macOS. `VideoFrameCounter.flutterFramesBetween` counts the Flutter frames of
+  the same span from the engine's `FrameTiming`, by the wall clock time their raster finished. The example's
+  integration test `frame_counts_test.dart`, run by the CI on Linux and Windows, plays a clip and checks that the
+  counts add up.
 - **Windows: the Spatial debug view ends with the Spatial passes (patch 25).** The way back to flat gives up the
   disparity map, so that the next Spatial setup of the same player shows the view until the map is asked for again.
 

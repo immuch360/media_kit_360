@@ -723,7 +723,10 @@ mismatch on a hybrid GPU machine.
      `mistimed-frame-count` of the file. The counter of a player starts at its first read: until then nothing more
      is read from mpv and the drawing is as before. It counts what reaches the texture, not what the screen showed (the
      compositor may still repeat or drop a frame of Flutter); the Flutter frames of the same span come from the app
-     (`FrameTiming`). macOS answers not implemented (`VideoFrameCounter.read` gives null). Checked by
+     (`FrameTiming`), counted by `VideoFrameCounter.flutterFramesBetween`: those whose raster finished
+     (`FramePhase.rasterFinishWallTime`) between the wall clock times of the two reads, since the engine reports the
+     frames late and in batches (about once a second in a release build), so that the frames reported while a span
+     lasts are not its frames (18 December 2026, after the lot's review). macOS answers not implemented (`VideoFrameCounter.read` gives null). Checked by
      `frame_counter_test.cc` (sequences written by hand, ThreadSanitizer on the threads), `test/frame_counts_test.dart`
      and the example's `frame_counts_test.dart`, run by the CI on Linux (Xvfb) and Windows (WARP): a clip played,
      each take shown or repeated, each new frame shown, drawn over or pending, nothing new while paused.
