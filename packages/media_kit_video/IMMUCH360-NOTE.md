@@ -308,7 +308,8 @@ Patches:
      is 4: `ProjectionKind` now carries the plugin's numbers), `PluginProjection.flat(layout:, aspect:)`. The flat
      player uses it while its film is in the headset, so the window keeps its normal picture.
    - With the option on, the Khronos loader (`openxr_loader.dll` 1.1.65 of the `OpenXR.Loader` package, Apache 2.0
-     OR MIT, SHA-256 checked at build time, nothing downloaded at run time) is bundled next to the executable and
+     OR MIT, SHA-256 checked at build time, nothing downloaded at run time; `windows/download_checked.cmake` downloads
+     the package in up to four attempts, as the libmpv and ANGLE archives are) is bundled next to the executable and
      opened from there by full path at the first view only; the vendored headers (`windows/third_party/openxr`,
      Apache 2.0 OR MIT, unchanged) serve every build. CMake gives the plugin's commit to the log when its folder is
      a git checkout.

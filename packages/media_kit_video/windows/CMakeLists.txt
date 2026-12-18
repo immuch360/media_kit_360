@@ -48,16 +48,9 @@ set(OPENXR_LOADER_DLL "${OPENXR_LOADER_DIR}/native/x64/release/bin/openxr_loader
 if(MEDIA_KIT_360_XR_ON)
   if(NOT EXISTS "${OPENXR_LOADER_DLL}")
     set(OPENXR_LOADER_ARCHIVE "${CMAKE_BINARY_DIR}/OpenXR.Loader.${OPENXR_LOADER_VERSION}.nupkg")
-    if(EXISTS "${OPENXR_LOADER_ARCHIVE}")
-      file(SHA256 "${OPENXR_LOADER_ARCHIVE}" OPENXR_LOADER_HAVE)
-    endif()
-    if(NOT OPENXR_LOADER_HAVE STREQUAL OPENXR_LOADER_SHA256)
-      message(STATUS "media_kit: downloading the OpenXR loader ${OPENXR_LOADER_VERSION}")
-      file(DOWNLOAD "${OPENXR_LOADER_URL}" "${OPENXR_LOADER_ARCHIVE}"
-        EXPECTED_HASH SHA256=${OPENXR_LOADER_SHA256}
-        TLS_VERIFY ON
-        SHOW_PROGRESS)
-    endif()
+    # Kept when it is there with its SHA-256, else downloaded and checked, a few attempts after a failure
+    include("${CMAKE_CURRENT_LIST_DIR}/download_checked.cmake")
+    media_kit_video_download("${OPENXR_LOADER_URL}" "${OPENXR_LOADER_SHA256}" "${OPENXR_LOADER_ARCHIVE}")
     # A .nupkg is a ZIP: the x64 loader only
     file(ARCHIVE_EXTRACT INPUT "${OPENXR_LOADER_ARCHIVE}" DESTINATION "${OPENXR_LOADER_DIR}"
       PATTERNS "native/x64/release/bin/openxr_loader.dll")

@@ -2,6 +2,12 @@
 
 ## Next
 
+- **Windows: the OpenXR loader of the headset view downloaded again after a failure.** With `MEDIA_KIT_360_XR` on, the
+  build downloads the `OpenXR.Loader` package in up to four attempts with a pause that doubles (the
+  `IMMUCH360_DOWNLOAD_ATTEMPTS` and `IMMUCH360_DOWNLOAD_PAUSE` of the libmpv and ANGLE downloads), each checked by its
+  SHA-256 before it takes the package's name (`windows/download_checked.cmake`): one network cut no longer stops the
+  Windows build.
+
 - **Linux: no more freeze of the app when no PipeWire server runs (media_kit's IMMUCH360-NOTE.md, patch 2).** Without a
   server, libmpv's PipeWire output started a thread loop and stopped it at once, each time it listed the audio devices
   or opened the audio of a file, and libpipewire 1.6 could lose the wakeup of that stop: mpv's core waited for ever, and
