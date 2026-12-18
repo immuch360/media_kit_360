@@ -7,8 +7,12 @@
 /// frame) come with them. The counter of a player starts at the first [VideoFrameCounter.read]: until then the player
 /// draws exactly as before. It counts what reaches the texture, not what the screen showed (the compositor of the
 /// system may still repeat or skip a frame of Flutter); with the number of Flutter frames of the same span (the app's
-/// FrameTiming), it tells how many Flutter frames showed no new video frame.
+/// FrameTiming), it tells how many Flutter frames showed no new video frame. The Flutter frames of a span are those
+/// whose raster finished between the wall clock times of its two reads ([VideoFrameCounter.flutterFramesBetween]): the
+/// engine hands the timings over late, in batches, so the frames reported while a span lasts are not its frames.
 library;
+
+import 'dart:ui' show FramePhase, FrameTiming;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -141,4 +145,14 @@ abstract final class VideoFrameCounter {
     }
     return value is Map ? VideoFrameCounts.fromMap(value) : null;
   }
+
+  /// How many of [timings] (the engine's FrameTiming) finished their raster after [fromMicros] and up to [toMicros],
+  /// on the wall clock (`DateTime.now().microsecondsSinceEpoch` taken just before each [read]): the Flutter frames of
+  /// the span between those two reads, to give [VideoFrameCounts.describe]. The engine reports a frame up to about one
+  /// second after it was drawn (100 ms in profile and debug builds), so the timings are kept until a while after the
+  /// end read.
+  static int flutterFramesBetween(Iterable<FrameTiming> timings, int fromMicros, int toMicros) => timings
+      .map((timing) => timing.timestampInMicroseconds(FramePhase.rasterFinishWallTime))
+      .where((micros) => micros > fromMicros && micros <= toMicros)
+      .length;
 }
