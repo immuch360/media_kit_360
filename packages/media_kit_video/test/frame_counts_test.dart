@@ -2,6 +2,7 @@
 // IMMUCH360-NOTE.md patch 25), without the plugin: the call put on the channel, the counts read back, the line of a
 // log, and a platform whose plugin does not count (macOS, or a plugin older than the counter).
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -143,5 +144,24 @@ void main() {
   test('a plugin that does not count: null, not an error', () async {
     // No handler on the channel: the engine answers as for a method no plugin implements
     expect(await VideoFrameCounter.read(3), isNull);
+  });
+
+  test('the Flutter frames of a span: those whose raster finished between the wall clock times of its two reads', () {
+    // The engine hands the timings over late (about once a second in a release build, in batches): the frames the
+    // timings report after the end read may belong to the span, and the frames of the batch before the start read do
+    // not. 60 frames a second, the reads at 1 s and at 6 s: 300 frames, whatever batch brought them.
+    const origin = 1800000000000000;
+    FrameTiming frame(int wall) => FrameTiming(
+          vsyncStart: 0,
+          buildStart: 100,
+          buildFinish: 1100,
+          rasterStart: 1200,
+          rasterFinish: 3200,
+          rasterFinishWallTime: wall,
+        );
+    final timings = [for (var index = 1; index <= 7 * 60; index++) frame(origin + index * 1000000 ~/ 60)];
+    expect(VideoFrameCounter.flutterFramesBetween(timings, origin + 1000000, origin + 6000000), 300);
+    expect(VideoFrameCounter.flutterFramesBetween(timings, origin + 6000000, origin + 1000000), 0);
+    expect(VideoFrameCounter.flutterFramesBetween(const [], origin, origin + 6000000), 0);
   });
 }
