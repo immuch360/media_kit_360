@@ -14,6 +14,8 @@
 //   IMMUCH360_FRAME_SIZE     the size of the video on screen, WIDTHxHEIGHT (default 320x180)
 //   IMMUCH360_FRAME_AO       mpv's audio output for a clip with audio (null on a machine without a sound device,
 //                            which still keeps the audio clock): the A/V offset must then be read with the new frames
+// The Flutter frames of the span are those whose raster finished between the wall clock times of its two reads; the
+// engine reports them late (in batches, about once a second), so the timings are kept 1.5 s after the end read.
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -94,9 +96,11 @@ void main() {
     final logs = <String>[];
     final logSubscription = player.stream.log.listen((log) => logs.add('${log.prefix}: ${log.text}'));
     final controller = VideoController(player);
-    // The Flutter frames drawn, as the engine reports them (in batches, about once a second)
-    var flutterFrames = 0;
-    void onTimings(List<FrameTiming> timings) => flutterFrames += timings.length;
+    // The Flutter frames drawn, as the engine reports them (in batches, late by up to about a second): kept, and
+    // counted for the span by the wall clock time their raster finished
+    final frameTimings = <FrameTiming>[];
+    void onTimings(List<FrameTiming> timings) => frameTimings.addAll(timings);
+    int wallClock() => DateTime.now().microsecondsSinceEpoch;
     SchedulerBinding.instance.addTimingsCallback(onTimings);
     try {
       await tester.pumpWidget(
@@ -137,23 +141,28 @@ void main() {
       await player.open(Media(clip));
       await controller.waitUntilFirstFrameRendered.timeout(const Duration(seconds: 30));
       await Future<void>.delayed(const Duration(milliseconds: 500));
+      final spanStart = wallClock();
       final before = (await VideoFrameCounter.read(handle))!;
-      final framesBefore = flutterFrames;
       await Future<void>.delayed(span);
+      final spanEnd = wallClock();
       final playing = (await VideoFrameCounter.read(handle))!;
-      // The timings of the span's last frames come in the next batch
+      // The timings of the span's last frames come in a later batch
       await Future<void>.delayed(const Duration(milliseconds: 1500));
-      final framesOfSpan = flutterFrames - framesBefore;
+      final framesOfSpan = VideoFrameCounter.flutterFramesBetween(frameTimings, spanStart, spanEnd);
+      final framesAfter = VideoFrameCounter.flutterFramesBetween(frameTimings, spanEnd, wallClock());
       // ignore: avoid_print
       print('clip $clip, ${size.width.round()}x${size.height.round()} on screen');
       // ignore: avoid_print
       print('playing: ${playing.describe(flutterFrames: framesOfSpan)}');
+      // ignore: avoid_print
+      print('Flutter frames reported: ${frameTimings.length}, of them $framesAfter drawn after the span');
       expect(playing.started, isFalse);
       expect(
         playing.span.inMilliseconds,
         inInclusiveRange(span.inMilliseconds - 100, span.inMilliseconds + 3000),
         reason: 'the span since the previous read',
       );
+      expect(framesOfSpan, greaterThan(0), reason: 'Flutter frames drawn between the two reads, by the wall clock');
       expect(playing.takes, greaterThan(0), reason: 'Flutter took the texture while the video played');
       expect(
         playing.newFrames,
