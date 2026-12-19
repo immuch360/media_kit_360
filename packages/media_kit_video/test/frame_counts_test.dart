@@ -136,6 +136,33 @@ void main() {
     );
   });
 
+  test('one frame dropped by mpv: the line says it in the singular', () async {
+    answerWith({
+      'armed': true,
+      'spanMs': 1000.0,
+      'takes': 30,
+      'newFrames': 30,
+      'shown': 30,
+      'repeated': 0,
+      'dropped': 0,
+      'pending': 0,
+      'mostPerTake': 1,
+      'avSamples': 0,
+      'frameDropCount': 1,
+      'decoderFrameDropCount': 0,
+      'voDelayedFrameCount': 0,
+      'mistimedFrameCount': 0,
+    });
+    final counts = (await VideoFrameCounter.read(7))!;
+    expect(
+      counts.describe(),
+      'the texture taken 30 times in 1.0 s: 30 with a new video frame, 0 without one; 30 new video frames drawn into '
+      'it; 0 drawn over before Flutter took it, 0 waiting for the next take; at most 1 in one take; no A/V offset (no '
+      'audio, or mpv gave none); mpv since the file opened: 1 frame dropped, 0 dropped by the decoder, 0 delayed, 0 '
+      'mistimed',
+    );
+  });
+
   test('no video output: null', () async {
     answerWith(null);
     expect(await VideoFrameCounter.read(3), isNull);

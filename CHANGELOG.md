@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 1.5.1
 
 - **Windows: the OpenXR loader of the headset view downloaded again after a failure.** With `MEDIA_KIT_360_XR` on, the
   build downloads the `OpenXR.Loader` package in up to four attempts with a pause that doubles (the
@@ -29,6 +29,9 @@
   counts add up.
 - **Windows: the Spatial debug view ends with the Spatial passes (patch 25).** The way back to flat gives up the
   disparity map, so that the next Spatial setup of the same player shows the view until the map is asked for again.
+- **The log line of the frame counter** says "1 frame dropped" in the singular.
+- **The CI:** the Windows jobs put an `unzip` in front of the PATH for the Flutter action, which the Git Bash of the
+  December 2026 Windows images lacks.
 
 ## 1.5.0
 

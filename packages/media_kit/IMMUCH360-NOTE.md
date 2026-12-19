@@ -42,8 +42,8 @@ Patches:
    stayed set up, handles and memory flat.
 
 2. Linux, libmpv's PipeWire output kept out of a player when no PipeWire server answers
-   (`lib/src/player/native/utils/pipewire.dart`, `lib/src/player/native/player/real.dart`, `_create`;
-   `example/integration_test/audio_outputs_test.dart`; 17 December 2026, lot MK-LINUX-HANG of Immuch360's program of 17
+   (`lib/src/player/native/utils/pipewire.dart`, `lib/src/player/native/player/real.dart`, `_create`, `open` and
+   `_keepOffPipeWire`; `example/integration_test/audio_outputs_test.dart`; 17 December 2026, lot MK-LINUX-HANG of Immuch360's program of 17
    December). The example's integration tests hung now and then on the plugin CI's Ubuntu 26.04 runner (runs 47579956145
    and 47736638350, about 2 runs in 10; last line `NativeReferenceHolder: Allocated`, and the test's own 60 s timeout
    never fired). Reproduced in an Ubuntu 26.04 container (Mesa 26.2.4, libmpv 0.41.0, libpipewire 1.6.2, Xvfb, no
@@ -59,8 +59,9 @@ Patches:
    caller and signals no wakeup. mpv's PipeWire output, when `pw_context_connect` fails (no server), stops the loop it
    started a moment before, right after unlocking it: when the loop's thread takes the lock between the stopper's read
    of `impl->thread` and its own lock, it enters, sees the loop still running and sleeps; the stop then sets `running`
-   to false with nobody to wake. gdb's attach, by interrupting the sleep, was enough to end it: once the first
-   backtraces were taken, each hung app went on. The same steps in a small C program with no Flutter and no plugin
+   to false with nobody to wake. In the lot's runs, gdb's attach, by interrupting the sleep, was often enough to end
+   it: once the first backtraces were taken, the hung app went on (not always: in one hang attached at about 4 minutes
+   the run still did not finish). The same steps in a small C program with no Flutter and no plugin
    (`pw_thread_loop_new`, lock, start, `pw_context_new`, `pw_context_connect` failing, unlock, stop) hung 3 times in
    9,000 rounds on one starved CPU. Without a server, mpv tries this output each time it lists the devices (every output
    of mpv is tried there, whatever `ao` says, `audio/out/ao.c`, `ao_hotplug_get_device_list`) and each time it opens the
@@ -97,4 +98,5 @@ Patches:
    libpipewire's; without a server, a player with mpv's verbose log plays a short tone to its end with no line of
    `ao/pipewire` in its log, with the default device and with a device `pipewire/...` (before the change: `requested
    format: 48000 Hz, mono channels, s16`, `Headers version: 1.6.0`, `Library version: 1.6.2`; after: the tone tried on
-   `ao/pulse` then `ao/alsa`); and 40 players made, played and disposed one after another, no video output at all.
+   `ao/pulse`, `ao/alsa`, `ao/jack` and `ao/sndio` in turn, the runner having no sound card, and never on
+   `ao/pipewire`); and 40 players made, played and disposed one after another, no video output at all.

@@ -57,17 +57,17 @@ dependencies:
   media_kit_video:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.5.0
+      ref: v1.5.1
       path: packages/media_kit_video
   media_kit_libs_windows_video:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.5.0
+      ref: v1.5.1
       path: packages/media_kit_libs_windows_video
   media_kit_libs_linux:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.5.0
+      ref: v1.5.1
       path: packages/media_kit_libs_linux
 
 # Optional: media_kit with the fixes of this repository (packages/media_kit/IMMUCH360-NOTE.md), among them drag and
@@ -77,7 +77,7 @@ dependency_overrides:
   media_kit:
     git:
       url: https://github.com/immuch360/media_kit_360
-      ref: v1.5.0
+      ref: v1.5.1
       path: packages/media_kit
 ```
 
@@ -162,7 +162,8 @@ to take media-kit's 2024 archive instead. The licences of what is bundled, libmp
 them, are in [NOTICES.md](packages/media_kit_video/windows/NOTICES.md); ship it and its `licenses/` folder with your app.
 
 On Linux nothing is bundled: the plugin opens the system's libmpv at run time (`libmpv.so.2` or `libmpv.so.1`), and
-the build machine needs its headers (`libmpv-dev`).
+the build machine needs its headers (`libmpv-dev`). Without a PipeWire server, players use mpv's other audio outputs (PulseAudio,
+ALSA) and do not list audio devices.
 
 ## Platforms
 
