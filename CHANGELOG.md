@@ -5,18 +5,18 @@
 - **Windows: the OpenXR loader of the headset view downloaded again after a failure.** With `MEDIA_KIT_360_XR` on, the
   build downloads the `OpenXR.Loader` package in up to four attempts with a pause that doubles (the
   `IMMUCH360_DOWNLOAD_ATTEMPTS` and `IMMUCH360_DOWNLOAD_PAUSE` of the libmpv and ANGLE downloads), each checked by its
-  SHA-256 before it takes the package's name (`windows/download_checked.cmake`): one network cut no longer stops the
-  Windows build.
+  SHA-256 before it takes the package's name (`windows/download_checked.cmake`), so the Windows build gets through a
+  network cut.
 
-- **Linux: no more freeze of the app when no PipeWire server runs (media_kit's IMMUCH360-NOTE.md, patch 2).** Without a
-  server, libmpv's PipeWire output started a thread loop and stopped it at once, each time it listed the audio devices
-  or opened the audio of a file, and libpipewire 1.6 could lose the wakeup of that stop: mpv's core waited for ever, and
-  with it the Dart code of the app, which Flutter 3.47 runs on the window's thread. On Linux a player now asks whether a
-  PipeWire server takes a connection, when it is made and when `open` loads a file; when none does (and the user named
-  none), it plays through mpv's other outputs (PulseAudio, ALSA, and the others this libmpv has, unless the app set `ao`
-  itself) and does not list the audio devices (`audioDevices` stays `[auto]` there), so mpv never starts its PipeWire
-  output. The example's integration test `audio_outputs_test.dart`, run by the CI's Linux job, checks that a player
-  never tries that output without a server, even with a device of PipeWire's, and makes, plays and disposes 40 players.
+- **Linux: players keep working when no PipeWire server answers, through mpv's other audio outputs (media_kit's
+  IMMUCH360-NOTE.md, patch 2).** On Linux a player asks whether a PipeWire server takes a connection, when it is made
+  and when `open` loads a file; when none does (and the user named none), it plays through mpv's other outputs
+  (PulseAudio, ALSA, and the others this libmpv has, unless the app set `ao` itself) and does not list the audio devices
+  (`audioDevices` stays `[auto]` there), so mpv never starts its PipeWire output. Without a server, that output starts a
+  thread loop and stops it at once, and libpipewire 1.6 can lose the wakeup of that stop, which would hold mpv's core
+  and the app's Dart code with it (Flutter 3.47 runs it on the window's thread). The example's integration test
+  `audio_outputs_test.dart`, run by the CI's Linux job, checks that a player never tries that output without a server,
+  even with a device of PipeWire's, and makes, plays and disposes 40 players.
 
 - **A frame counter for the video outputs on Windows and Linux (IMMUCH360-NOTE.md, patch 25).**
   `VideoFrameCounter.read(handle)` (`VideoOutputManager.FrameCounts`) tells, since its previous call, how many new
